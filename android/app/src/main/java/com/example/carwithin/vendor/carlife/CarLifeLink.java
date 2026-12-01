@@ -6,8 +6,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ConnectException;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
@@ -26,25 +29,45 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * CarLife 车机端（HU）协议栈：连接本机 127.0.0.1 上的 7 个端口，完成 CarLife 2.0 握手
- * （版本协商 → 手机身份证明 → 内容加密协商 RSA/AES → 视频初始化 → 视频流 → 反向触控）。
+ * CarLife 车机端（HU）协议栈：连接本机 CarLife 宿主监听（回环或 wlan/p2p 地址）上的 7 个端口，
+ * 完成 CarLife 2.0 握手（版本协商 → 手机身份证明 → 内容加密协商 RSA/AES → 视频初始化 →
+ * 视频流 → 反向触控）。
  *
  * <p>协议依据：OPPO CarLife+ 组件 8.6.8 反编译 + OcarPlay 车载端实现。
  * 关键点：
  * <ul>
- *   <li>七个通道 = 七个 TCP 端口，本端是客户端（车机），手机端（Car+ 内的 CarLife 组件）监听；</li>
+ *   <li>七个通道 = 七个 TCP 端口，本端是客户端（车机），手机端（Car+ / CarWith 内的 CarLife 组件）监听；</li>
  *   <li>8 字节头（CMD/TOUCH/DATA）：u16 长度 | u16 保留 | u32 消息号；</li>
  *   <li>12 字节头（VIDEO/MEDIA/TTS/VR）：u32 长度 | u32 时间戳 | u32 消息号；</li>
  *   <li>加密协商后，CMD / TOUCH / VIDEO / MEDIA 的 body 都是 AES/ECB/PKCS5；帧头始终明文。</li>
  * </ul>
+ *
+ * <p>地址：端口不一定绑在回环上（小米 CarWith 走 Wi-Fi / 直连时绑在 wlan/p2p 私网 IPv4），
+ * 候选与判定规则见 {@link CarLifeAddresses}；同一会话的 7 个通道必须使用同一个地址。
  */
 public final class CarLifeLink {
 
-    /** 全局日志出口（由 CarNineEngine 注入）。 */
+    /**
+     * 全局日志出口（由 {@code ProjectionService.CarLifeSession} 注入，指向日志区）。
+     *
+     * <p>协议栈跑在 7 个读线程上，任何一线程都可能调用 {@link #d(String)}；
+     * {@code SINK} 必须 volatile，且注入方要自行节流（逐帧日志量极大）。
+     * 未注入时 {@link #d(String)} 静默丢弃，不影响协议。
+     */
     private static volatile java.util.function.Consumer<String> SINK;
 
+    /** 注入日志出口；允许被后建的会话覆盖（重连场景下后建者胜出）。 */
     public static void setSink(java.util.function.Consumer<String> sink) {
         SINK = sink;
+    }
+
+    /**
+     * 注销日志出口：仅当当前出口就是 {@code sink} 时才清空，避免新会话的出口被旧会话清掉。
+     */
+    public static void clearSink(java.util.function.Consumer<String> sink) {
+        if (sink != null && SINK == sink) {
+            SINK = null;
+        }
     }
 
     private static void d(String message) {
@@ -166,6 +189,8 @@ public final class CarLifeLink {
     private volatile boolean touchThreadStarted;
     private volatile String lastStep = "刚连上";
     private int cmdLogCount;
+    /** 网卡枚举失败只提示一次，避免每轮重试都刷一条。 */
+    private boolean addressWarningLogged;
     private final AtomicLong videoBytes = new AtomicLong();
     private final AtomicLong videoFrames = new AtomicLong();
 
@@ -226,33 +251,62 @@ public final class CarLifeLink {
 
     // ------------------------------------------------------------ 连接
 
-    /** 依次连接 7 个端口；在 {@code deadlineMs} 之前不断重试（手机端可能还在启动）。 */
+    /**
+     * 依次连接 7 个端口；在 {@code deadlineMs} 之前不断重试（手机端可能还在启动）。
+     *
+     * <p>地址不写死回环：小米 CarWith 走 Wi-Fi / WLAN 直连时只监听在 wlan/p2p 网卡的私网 IPv4 上。
+     * 每轮先用较短超时逐个候选地址探 CMD 通道，**哪个地址先连上就锁定它**，
+     * 本次会话其余 6 个通道全部复用该地址（协议要求同一会话的通道来自同一个本机地址）。
+     */
     public void connect(long deadlineMs) {
         running = true;
-        long deadline = System.nanoTime() + deadlineMs * 1_000_000L;
+        long startedAt = System.nanoTime();
+        long deadline = startedAt + deadlineMs * 1_000_000L;
         int attempt = 0;
-        InetAddress loopback;
-        try {
-            loopback = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
-        } catch (Exception e) {
-            close("无效的回环地址: " + e);
-            return;
-        }
 
         while (running && !closed) {
             attempt++;
             try {
                 closeSockets();
-                Socket cmd = open(loopback, Channel.CMD, deadline, 500);
+                List<String> addresses = candidateAddresses();
+                String chosen = null;
+                Socket cmd = null;
+                for (int i = 0; i < addresses.size(); i++) {
+                    String address = addresses.get(i);
+                    try {
+                        cmd = open(address, Channel.CMD, deadline, 500);
+                        chosen = address;
+                        d("CarLife 接收地址 " + address + ":" + Channel.CMD.port
+                                + "（第 " + (i + 1) + " 个候选）");
+                        break;
+                    } catch (SocketTimeoutException e) {
+                        if (System.nanoTime() > deadline) {
+                            throw e; // 总超时，交给外层结束等待
+                        }
+                        // 该地址没有监听，试下一个候选
+                    } catch (IOException e) {
+                        // ConnectException 等：该地址不可用，试下一个候选
+                    }
+                }
+                if (chosen == null) {
+                    // 每轮 400ms 一次，全量打印会把日志区刷满，沿用 ConnectException 的取样策略。
+                    if (attempt == 1 || attempt % 5 == 0) {
+                        d("回环与 wlan/p2p 候选地址均未监听（已试 " + addresses.size()
+                                + " 个，第 " + attempt + " 次尝试）");
+                    }
+                    throw new ConnectException("候选地址均未监听");
+                }
                 install(Channel.CMD, cmd);
                 for (Channel ch : Channel.values()) {
                     if (ch == Channel.CMD) {
                         continue;
                     }
-                    install(ch, open(loopback, ch, deadline, 800));
+                    install(ch, open(chosen, ch, deadline, 800));
                 }
                 state("七个通道全部连通");
-                d("七个通道全部连通（第 " + attempt + " 次尝试）");
+                // 端口清单 + 总耗时：用来判断「连完立刻被打断」还是「连了半分钟才成」。
+                d("七通道连通 " + chosen + " " + portList() + " 耗时 " + elapsedMs(startedAt)
+                        + "ms（第 " + attempt + " 次尝试）");
                 startThreads();
                 return;
             } catch (SocketTimeoutException e) {
@@ -260,7 +314,8 @@ public final class CarLifeLink {
                 if (System.nanoTime() > deadline) {
                     closed = true;
                     state("等待手机端监听超时");
-                    d("等待 127.0.0.1 端口超时（" + deadlineMs + "ms）");
+                    d("等待 CarLife 端口超时（回环与 wlan/p2p 候选均未监听，上限 " + deadlineMs
+                            + "ms，实际 " + elapsedMs(startedAt) + "ms，第 " + attempt + " 次尝试）");
                     callback.onClosed("等待手机端监听超时");
                     return;
                 }
@@ -287,11 +342,15 @@ public final class CarLifeLink {
         sockets.put(channel, socket);
     }
 
-    private Socket open(InetAddress addr, Channel ch, long deadline, int wantMs) throws IOException {
+    /**
+     * 连一个通道的端口。{@code address} 只接受 {@link CarLifeAddresses#candidates} 产出的数字
+     * IPv4，因此这里的 {@code InetSocketAddress} 构造不会触发 DNS 解析。
+     */
+    private Socket open(String address, Channel ch, long deadline, int wantMs) throws IOException {
         int budget = budget(deadline, wantMs);
         Socket s = new Socket();
         try {
-            s.connect(new InetSocketAddress(addr, ch.port), budget);
+            s.connect(new InetSocketAddress(address, ch.port), budget);
         } catch (IOException e) {
             s.close();
             throw e;
@@ -301,12 +360,65 @@ public final class CarLifeLink {
         return s;
     }
 
+    /**
+     * 枚举本机 wlan/p2p 类网卡上的 IPv4，交给 {@link CarLifeAddresses} 过滤排序。
+     *
+     * <p>枚举必须容错：{@code getNetworkInterfaces()} 会抛 {@link java.net.SocketException}，
+     * 受限进程还可能抛 {@link SecurityException}，任何一种都不能让会话崩掉——失败时只留回环。
+     * 这里只读网卡元数据，不做任何阻塞操作。
+     */
+    private List<String> candidateAddresses() {
+        List<String> found = new ArrayList<>();
+        try {
+            java.util.Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                NetworkInterface item = interfaces.nextElement();
+                try {
+                    if (!item.isUp() || item.isLoopback()
+                            || !CarLifeAddresses.isWifiInterface(item.getName())) {
+                        continue;
+                    }
+                    for (InterfaceAddress address : item.getInterfaceAddresses()) {
+                        InetAddress host = address.getAddress();
+                        if (host instanceof Inet4Address) {
+                            found.add(host.getHostAddress());
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // 单个网卡读失败（含 SecurityException）不影响其它网卡
+                }
+            }
+        } catch (Exception e) {
+            if (!addressWarningLogged) {
+                addressWarningLogged = true;
+                d("枚举本机网卡失败，只用回环地址：" + e);
+            }
+        }
+        return CarLifeAddresses.candidates(found);
+    }
+
     private static int budget(long deadline, int wantMs) throws SocketTimeoutException {
         long left = (deadline - System.nanoTime()) / 1_000_000L;
         if (left <= 0) {
             throw new SocketTimeoutException("deadline");
         }
         return (int) Math.min(wantMs, left);
+    }
+
+    /** 七个通道的端口清单，按协议顺序（CMD/VIDEO/MEDIA/TTS/VR/TOUCH/DATA）。 */
+    private static String portList() {
+        StringBuilder sb = new StringBuilder(40);
+        for (Channel ch : Channel.values()) {
+            if (sb.length() > 0) {
+                sb.append('/');
+            }
+            sb.append(ch.port);
+        }
+        return sb.toString();
+    }
+
+    private static long elapsedMs(long startedAtNanos) {
+        return (System.nanoTime() - startedAtNanos) / 1_000_000L;
     }
 
     private void startThreads() {
@@ -370,7 +482,8 @@ public final class CarLifeLink {
                 dispatch(f);
             }
         } catch (java.net.SocketException e) {
-            why = ch + " 通道被本端关闭（" + e.getMessage() + "）";
+            // 注意措辞：Connection reset 是**对端**发 RST，不是本端 close。写错方向会把排查带偏。
+            why = ch + " 通道被对端重置（" + e.getMessage() + "）" + snapshot(ch);
         } catch (Exception e) {
             why = ch + " 通道异常：" + e;
         }
@@ -384,6 +497,21 @@ public final class CarLifeLink {
                 close(why + "（最后一步：" + lastStep + "）");
             }
         }
+    }
+
+    /**
+     * 通道异常时的现场快照，拼在日志同一行上（不换行，避免刷屏）。
+     *
+     * <p>VIDEO 通道额外带上累计字节/帧数、是否已开始推流、是否已请求画布，
+     * 用来判断「一个字节都没收到就被重置」还是「推了几帧才被打断」。
+     */
+    private String snapshot(Channel ch) {
+        if (ch == Channel.VIDEO) {
+            return " 现场[字节=" + videoBytes.get() + " 帧=" + videoFrames.get()
+                    + " 已推流=" + videoStarted + " 已请求画布=" + videoInitSent
+                    + " 加密=" + encryptionOn + " 最后一步=" + lastStep + "]";
+        }
+        return " 现场[最后一步=" + lastStep + "]";
     }
 
     private void dispatch(Frame f) throws Exception {
