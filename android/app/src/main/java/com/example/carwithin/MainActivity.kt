@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -19,12 +20,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -40,11 +45,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.carwithin.ui.theme.CarWithinTheme
@@ -102,6 +109,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * 画布尺寸异常（为 0）时的兜底宽高比。
+ *
+ * 正常情况下用不到：`ProjectionState.width/height` 默认就是 848×480，`ProjectionService.onCreate`
+ * 又会立刻改成当前车型的画布（春风 6.2 寸 = 1024×516）。这里只防除零。
+ */
+private const val DEFAULT_CANVAS_RATIO = 1024f / 516f
 
 class MainActivity : ComponentActivity() {
     private var projection by mutableStateOf<ProjectionService?>(null)
@@ -218,10 +233,50 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(page != Page.HOME) { back() }
         if (page == Page.FULLSCREEN && service != null) {
-            Box(Modifier.fillMaxSize().background(UiColor(0xFF030819))) {
+            // 投的是横屏画面：进全屏就锁横屏，退出时恢复。
+            // 不锁的话竖屏下按 1024×516 的几何算，屏幕宽 411dp 只能换到 207dp 高，画面被压成一条。
+            // manifest 给 MainActivity 配了 configChanges，锁方向不会重建 Activity：SurfaceView 不被销毁重建
+            // （不会黑一下），也不会出现 onDispose 在重建时把方向改回去、再被 DisposableEffect 改回来的来回抖。
+            DisposableEffect(Unit) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                onDispose {
+                    if (!isChangingConfigurations) {
+                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
+            }
+            // 键盘是 CarLife 那个应用弹的，不一定属于我们的窗口，imePadding() 有可能拿到 0。
+            // 所以尺寸一变就把「可用高 + 根窗口 IME 底」记一行：现场能区分「adjustResize 生效了」
+            // 和「根本没缩」。只在变化时打，不逐帧刷日志。
+            // 用普通数组记上次高度而不是 MutableState：这只是记日志，在布局阶段写 state 会白白多渲染一帧。
+            val reportedHeight = remember { intArrayOf(-1) }
+            BoxWithConstraints(
+                Modifier.fillMaxSize().background(UiColor(0xFF030819)).imePadding()
+                    .onSizeChanged { size ->
+                        if (size.height != reportedHeight[0]) {
+                            reportedHeight[0] = size.height
+                            // 取根窗口（decorView）的 insets：ViewCompat 要的是 View，不是 Activity。
+                            val ime = ViewCompat.getRootWindowInsets(window.decorView)
+                                ?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: -1
+                            DiagLog.log("UI", "全屏可用高=${size.height}px 根窗口IME底=${ime}px")
+                        }
+                    },
+            ) {
+                // 等比缩放，但由受限方向决定：空间比画面更宽就压高度，更窄就压宽度。
+                // 这样宽高两个约束不会同时硬塞（fillMaxWidth + aspectRatio 的写法在横屏会上下各切约 25dp）。
+                val ratio = if (state.width > 0 && state.height > 0) {
+                    state.width.toFloat() / state.height
+                } else {
+                    DEFAULT_CANVAS_RATIO
+                }
+                val availableWidth = maxWidth.value
+                val availableHeight = maxHeight.value
+                // 可用区域比画面「更扁」→ 高度是短板，此时按高度反算宽度。
+                val heightLimited = availableHeight <= 0f || availableWidth / availableHeight > ratio
+                val targetWidth = if (heightLimited) maxHeight * ratio else maxWidth
+                val targetHeight = if (heightLimited) maxHeight else maxWidth / ratio
                 AndroidView(
-                    modifier = Modifier.align(Alignment.Center).fillMaxWidth()
-                        .aspectRatio(state.width.toFloat() / state.height),
+                    modifier = Modifier.align(Alignment.Center).size(targetWidth, targetHeight),
                     factory = { PreviewView(it, service) },
                 )
                 TextButton(onClick = { back() }, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding()) {

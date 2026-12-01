@@ -50,11 +50,17 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- configChanges：全屏预览会锁横屏（requestedOrientation），不声明这一行系统会重建 Activity，
+             SurfaceView 随之销毁重建（预览黑一下），而且全屏那个 DisposableEffect 的 onDispose
+             会在重建时把方向改回 UNSPECIFIED，与新的 SCREEN_ORIENTATION_SENSOR_LANDSCAPE 来回抖。
+             Rotation is handled entirely by Compose, so handling orientation changes here is safe.
+             windowSoftInputMode=adjustResize：键盘弹出时收缩窗口，配合全屏页的 imePadding()。 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.CarWithin"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
