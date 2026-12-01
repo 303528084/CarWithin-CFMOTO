@@ -78,7 +78,7 @@ class ProjectionService : Service() {
     /** 上一条进入日志区的文案与时刻，用于 2 秒内的重复抑制（多线程写，故用 volatile）。 */
     @Volatile private var lastRecorded: String? = null
     @Volatile private var lastRecordedAt = 0L
-    private val settings by lazy { getSharedPreferences("projection", MODE_PRIVATE) }
+    private val settings by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
     override fun onCreate() {
         super.onCreate()
@@ -176,11 +176,11 @@ class ProjectionService : Service() {
      *
      * 全程只记录、不抛异常：现场没有电脑，用户只能靠日志复盘。
      */
-    internal fun connectDirect(host: String) {
+    internal fun connectDirect(host: String): Boolean {
         val remote = DirectProbe.parseIpv4(host)
         if (remote == null) {
             record("仪表地址格式不对：$host")
-            return
+            return false
         }
         // 春风热点本身没有网关（系统里「路由器」显示 0.0.0.0），用户很容易把 0.0.0.0、
         // 网段地址（192.168.0.0）或广播地址（192.168.0.255）当成仪表地址照抄进来。
@@ -191,13 +191,13 @@ class ProjectionService : Service() {
             typed.endsWith(".0") || typed.endsWith(".255")
         ) {
             record("$typed 不是仪表地址——那是热点没有网关。请填仪表自己的地址，通常是 192.168.0.1")
-            return
+            return false
         }
         val candidates = localIpv4Candidates()
         val local = DirectProbe.pickLocal(remote, candidates.map { it.second })
         if (local == null) {
             record("本机没有和 " + DirectProbe.text(remote) + " 同网段的地址，请先连上仪表热点")
-            return
+            return false
         }
         val iface = candidates.firstOrNull { it.second == local }?.first.orEmpty()
         val network = wifiNetwork()
@@ -215,8 +215,12 @@ class ProjectionService : Service() {
         ) }
         record("仪表直连：" + iface + " " + DirectProbe.text(local) + " → " + DirectProbe.text(remote) +
             (if (network != null) "（走 Wi-Fi Network）" else "（按接口地址绑定）"))
+        // 记住这次成功的直连地址：下次冷启动 route 一定是空的，靠它自动接回来，
+        // 否则用户每次都要重新填 IP（投送按钮在 route 为空时是禁用的，看起来像非得手点）。
+        settings.edit().putString(KEY_DIRECT_HOST, DirectProbe.text(remote)).apply()
         if (source == null) record("已切到直连路由；启动 CarLife 后会自动开始投屏")
         startOutput(false)
+        return true
     }
 
     /** 本机 IPv4 候选（接口名 + 地址），Wi-Fi 类接口排前面，和 P2P 的选口习惯保持一致。 */
@@ -299,6 +303,15 @@ class ProjectionService : Service() {
             startOutput(false)
             return
         }
+        // 冷启动后 route 必然是空的（它只活在内存里），而直连地址此前根本没落盘，
+        // 于是每次重开 App 都得重新填 IP、连接、再点投送。这里先把上次的直连地址接回来，
+        // 成功时 connectDirect 末尾会自己 startOutput，用户不用再点任何按钮。
+        val savedHost = settings.getString(KEY_DIRECT_HOST, null)
+        if (savedHost != null) {
+            record("尝试自动直连上次的仪表 " + savedHost)
+            if (connectDirect(savedHost)) return
+            // 失败原因已经由 connectDirect 记过（没连热点 / 地址不对），继续走原来的提示逻辑。
+        }
         val model = state.value.model
         val key = model.name
         val name = settings.getString("target_name_" + key, null)
@@ -336,6 +349,12 @@ class ProjectionService : Service() {
     }
 
     internal fun startOutput(testPattern: Boolean) {
+        // route 只活在内存里：冷启动、断流重连之后它都是空的。此时若记得上次的直连地址，
+        // 就先接回来再继续——否则 UI 上「投送 CarLife」是禁用态，用户每次都得先连一次仪表。
+        if (!testPattern && route == null) {
+            val savedHost = settings.getString(KEY_DIRECT_HOST, null) ?: return
+            connectDirect(savedHost)
+        }
         val target = route ?: return
         if ((!testPattern && source == null) || output != null) return
         keepRunning()
@@ -724,6 +743,12 @@ class ProjectionService : Service() {
     companion object {
         private const val CHANNEL = "projection"
         private const val STOP = "com.example.carwithin.STOP_PROJECTION"
+
+        /** 上次成功直连的仪表地址。`route` 只活在内存里，冷启动靠这个键自动接回去。 */
+        internal const val KEY_DIRECT_HOST = "direct_host"
+
+        /** 本服务与 UI 共用的偏好文件名（UI 要读 [KEY_DIRECT_HOST] 做输入框默认值）。 */
+        internal const val PREFS_NAME = "projection"
 
         /** 日志去重窗口：同一句话在这个时间内重复出现只记第一条。 */
         private const val RECORD_DEDUPE_MS = 2_000L

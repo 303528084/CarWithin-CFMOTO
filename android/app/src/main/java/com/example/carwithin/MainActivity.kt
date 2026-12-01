@@ -345,7 +345,7 @@ class MainActivity : ComponentActivity() {
                             }
                             Page.OUTPUT -> if (service != null) Output(
                                 service, state,
-                                askDirect = { directText = gatewayIp(); directDialog = true },
+                                askDirect = { directText = savedDirectHost() ?: gatewayIp(); directDialog = true },
                                 findDirect = { findDirectNow() },
                                 scanning = scanning,
                             )
@@ -685,7 +685,10 @@ class MainActivity : ComponentActivity() {
             if (state.outputRunning) {
                 Setting(ImageVector.vectorResource(R.drawable.ic_stop_screen), Red, "停止仪表投屏") { service.pauseOutput() }
             } else {
-                Setting(Icons.Outlined.PlayArrow, Blue, "投送 CarLife", enabled = state.connected && state.carLifeRunning) {
+                // 记得上次直连地址时也允许点：startOutput 会先自动接回去再投送，
+                // 免得「仪表未连接」把按钮灰掉、逼用户先手动连一次。
+                Setting(Icons.Outlined.PlayArrow, Blue, "投送 CarLife",
+                    enabled = state.carLifeRunning && (state.connected || savedDirectHost() != null)) {
                     service.startOutput(false)
                 }
                 Rule()
@@ -704,6 +707,16 @@ class MainActivity : ComponentActivity() {
      * 取不到（例如 13+ 未授权附近设备、或压根没连 Wi-Fi）就返回空串，让输入框空着由用户手填；
      * `dhcpInfo` 里的地址是小端 int，转换交给 [DirectProbe.dhcpText] 以便单测。
      */
+    /**
+     * 上次成功直连的仪表地址。
+     *
+     * 存在的意义：`route` 只活在 [ProjectionService] 的内存里，冷启动后一定是空的，
+     * 而「投送 CarLife」按钮在 `connected=false` 时是禁用的——没有这个记住的地址，
+     * 用户每次重开都要重新填 IP、连一次、再点投送。填框默认值也用它，省掉手输。
+     */
+    private fun savedDirectHost(): String? =
+        getSharedPreferences(ProjectionService.PREFS_NAME, MODE_PRIVATE).getString(ProjectionService.KEY_DIRECT_HOST, null)
+
     private fun gatewayIp(): String {
         val info = runCatching { wifiManager()?.dhcpInfo }.getOrNull() ?: return ""
         return DirectProbe.dhcpText(info.gateway)
