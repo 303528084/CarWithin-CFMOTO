@@ -34,20 +34,6 @@ internal enum class FillMode(val title: String, val scale: StreamProfile.Scale, 
     STRETCH("拉伸铺满", StreamProfile.Scale.STRETCH, "拉伸铺满：横向多拉约 12%，无黑边但比例略有变形。"),
 }
 
-/**
- * 模拟按键：手把上的方向键/确认/返回。
- *
- * [keycode] 就是 Android keycode，直接进 CarLife 的 425992 消息体。
- * 键值取自手机端实现的映射表（`App/CarLifeOutput.swift:870-884`），
- * 那边把 19/21 都当「上一个」、20/22 都当「下一个」，这里只发最标准的四个。
- */
-internal enum class KeyAction(val label: String, val keycode: Int) {
-    UP("上", 19),
-    DOWN("下", 20),
-    ENTER("确认", 23),
-    BACK("返回", 4),
-}
-
 internal data class ProjectionState(
     val source: String = "CarLife 未连接",
     val connection: String = "仪表未连接",
@@ -63,8 +49,6 @@ internal data class ProjectionState(
     val fps: Int = 20,
     val model: InstrumentModel = InstrumentModel.NINEBOT_FIVE,
     val fillMode: FillMode = FillMode.FIT,
-    /** 按键走 TOUCH(9340) 还是 CMD(7240)；手机端收哪条未定，先做成可切换的验证开关。 */
-    val keyViaTouch: Boolean = false,
     val logs: List<String> = emptyList(),
 )
 
@@ -93,9 +77,6 @@ class ProjectionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        // MainActivity 要能在 Service 已起来的情况下直接调 sendKey，不必先绑 Binder：
-        // 输出页的模拟按键按钮走的就是这条路径。
-        current = this
         // 现场取证：进程一起来就把日志目录/文件准备好，握手阶段的日志也能落盘。
         // 用户是带着手机去车边调试的，现场没有电脑，退出即丢的 UI 日志等于没有。
         DiagLog.init(this)
@@ -111,7 +92,6 @@ class ProjectionService : Service() {
                 width = model.canvasWidth,
                 height = model.canvasHeight,
                 fillMode = savedFill,
-                keyViaTouch = settings.getBoolean(KEY_VIA_TOUCH, false),
             )
         }
         p2p = P2pController(this, object : P2pController.Listener {
@@ -432,42 +412,6 @@ class ProjectionService : Service() {
         return session.link.touch(action, (x * width).toInt(), (y * height).toInt())
     }
 
-    /**
-     * 切换按键通道（CMD / TOUCH）并持久化。
-     *
-     * 手机端到底收 425992 的是 7240 还是 9340，我们现在没有确定的证据，
-     * 所以做成开关落到 SharedPreferences，现场试两条，试出来之后固定成默认值。
-     */
-    internal fun selectKeyChannel(viaTouch: Boolean) {
-        if (state.value.keyViaTouch == viaTouch) return
-        mutableState.update { it.copy(keyViaTouch = viaTouch) }
-        settings.edit().putBoolean(KEY_VIA_TOUCH, viaTouch).apply()
-    }
-
-    /**
-     * 发一个方向键/确认/返回。[KeyAction] 里的 keycode 直接进 425992 的消息体。
-     *
-     * 会话没起来时只记一行日志——按钮在 UI 上已经置灰了，走到这里通常是连接刚好断了。
-     * 成功路径不在这里再记一遍：协议栈会打 `发送车机按键 keycode=19 通道=CMD`，
-     * 那条经日志出口进 UI，重复记会出现两行同样的事。
-     *
-     * @return 是否交给了协议栈（socket 写由 carlife-key 线程执行）
-     */
-    internal fun sendKey(action: KeyAction): Boolean {
-        val session = source
-        if (session == null) {
-            record("按键未发送：CarLife 未连接")
-            return false
-        }
-        val viaTouch = state.value.keyViaTouch
-        val sent = session.link.key(action.keycode, viaTouch)
-        if (!sent) {
-            val channel = if (viaTouch) "TOUCH" else "CMD"
-            record("按键未发送：${action.label}（keycode=${action.keycode}），$channel 通道还没连上")
-        }
-        return sent
-    }
-
     internal fun record(message: String) {
         if (message.isBlank()) return
         // 同一条 reason 常由两条路径各记一次：CarLifeLink 先 state("等待手机端监听超时")，
@@ -510,7 +454,6 @@ class ProjectionService : Service() {
     }
 
     override fun onDestroy() {
-        if (current === this) current = null
         output?.stop()
         output = null
         val session = source
@@ -730,18 +673,6 @@ class ProjectionService : Service() {
     companion object {
         private const val CHANNEL = "projection"
         private const val STOP = "com.example.carwithin.STOP_PROJECTION"
-
-        /** 按键通道偏好：false = CMD(7240)，true = TOUCH(9340)。 */
-        private const val KEY_VIA_TOUCH = "key_via_touch"
-
-        /**
-         * 当前活着的服务实例。
-         *
-         * 输出页的模拟按键按钮没有 Binder（MainActivity 只有 startService 的引用），
-         * 但按键要打到正在跑的会话上，所以留一个弱引用式的静态指针：
-         * [onCreate] 赋值、[onDestroy] 置空，用 `===` 判断避免把新实例清掉。
-         */
-        @Volatile internal var current: ProjectionService? = null
 
         /** 日志去重窗口：同一句话在这个时间内重复出现只记第一条。 */
         private const val RECORD_DEDUPE_MS = 2_000L

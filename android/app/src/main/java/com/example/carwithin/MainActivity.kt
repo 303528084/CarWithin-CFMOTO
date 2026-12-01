@@ -625,7 +625,6 @@ class MainActivity : ComponentActivity() {
     ) {
         var showModels by remember { mutableStateOf(false) }
         var showFill by remember { mutableStateOf(false) }
-        var showKeyChannel by remember { mutableStateOf(false) }
         val gateway = remember { gatewayIp() }
         Group("输出设置") {
             Box {
@@ -691,40 +690,6 @@ class MainActivity : ComponentActivity() {
                 }
                 Rule()
                 Setting(ImageVector.vectorResource(R.drawable.ic_test_grid), Orange, "动态测试图", enabled = state.connected) { service.startOutput(true) }
-            }
-        }
-        // 模拟按键（验证用）：手把上的上/下/确认/返回要能操作投屏里的应用菜单，
-        // 但「425992 该发 CMD 还是 TOUCH」现在没有确定证据，所以留一组按钮 + 通道开关现场试。
-        // 按钮置灰条件跟会话走（state.carLifeRunning），不是跟仪表投屏走：
-        // 按键是发给手机的，不需要仪表在线。
-        Group("模拟按键（验证用）") {
-            Box {
-                Setting(Icons.Outlined.Settings, Indigo, "按键通道",
-                    if (state.keyViaTouch) "TOUCH (9340)" else "CMD (7240)") { showKeyChannel = true }
-                DropdownMenu(showKeyChannel, { showKeyChannel = false }) {
-                    DropdownMenuItem(text = { Text("CMD (7240)") }, onClick = {
-                        service.selectKeyChannel(false)
-                        showKeyChannel = false
-                    })
-                    DropdownMenuItem(text = { Text("TOUCH (9340)") }, onClick = {
-                        service.selectKeyChannel(true)
-                        showKeyChannel = false
-                    })
-                }
-            }
-            Rule()
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                KeyAction.entries.forEach { action ->
-                    Button(
-                        onClick = { service.sendKey(action) },
-                        enabled = state.carLifeRunning,
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text(action.label) }
-                }
             }
         }
         Text(state.fillMode.hint, Modifier.padding(horizontal = 8.dp),
