@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import javax.crypto.Cipher;
@@ -202,6 +203,15 @@ public final class CarLifeLink {
     /** 按键队列元素 = {keycode, viaTouch ? 1 : 0}。 */
     private final java.util.ArrayDeque<int[]> keyQueue = new java.util.ArrayDeque<>();
     private volatile boolean keyThreadStarted;
+    /**
+     * TOUCH 通道收帧计数。
+     *
+     * <p>恒为 0 是一条硬信息：9340 上一个字节都没回来 —— 我方触摸/按键发出去后，
+     * 对端「没受理」和「回了但我们没读」是两种完全不同的故障，没有这个计数分不开。
+     */
+    private final AtomicInteger touchInFrames = new AtomicInteger();
+    /** TOUCH 逐帧日志前 20 条全打，之后按 50 帧取样，避免输入通道刷屏。 */
+    private int touchLogCount;
     private volatile String lastStep = "刚连上";
     private int cmdLogCount;
     /** 网卡枚举失败只提示一次，避免每轮重试都刷一条。 */
@@ -439,6 +449,14 @@ public final class CarLifeLink {
     private void startThreads() {
         daemon("carlife-cmd", () -> readLoop(Channel.CMD));
         daemon("carlife-video", () -> readLoop(Channel.VIDEO));
+        // TOUCH 也必须读：9340 是我方触摸(425985~425988)与按键(425992)的去向，
+        // 对端在这条线上回什么，此前因为没读循环而完全看不见 —— 只能靠「按了有没有反应」
+        // 这种主观判据，分不清「手机没受理」和「回了但我们丢了」。
+        // 安全性：readLoop 只在 VIDEO/CMD 断开时升级成整场 close()（见 readLoop 收尾），
+        // 所以 TOUCH 这条通道被 RST 只会打一行日志，不会误伤会话。
+        // 注意线程名带 -read：写入侧的队列线程已经叫 carlife-touch（ensureTouchThread），
+        // 两个线程同名会让崩溃报告/线程 dump 里分不清是读还是写。
+        daemon("carlife-touch-read", () -> readLoop(Channel.TOUCH));
         for (Channel ch : new Channel[]{Channel.MEDIA, Channel.TTS, Channel.VR, Channel.DATA}) {
             daemon("carlife-" + ch.name().toLowerCase(), () -> readLoop(ch));
         }
@@ -554,6 +572,25 @@ public final class CarLifeLink {
                 callback.onVideoFrame(body, f.timestamp);
                 break;
             }
+            case TOUCH: {
+                // 输入通道回帧：只读走 + 记录，不回包、不改变会话状态。
+                // 为什么不回包：425992 的应答格式没有任何证据，多回一帧可能打乱对端；
+                // 而且这条通道不是关键路径，沉默的代价远小于乱回。
+                byte[] body = f.body;
+                if (encryptionOn && body.length > 0) {
+                    body = tryDecrypt(body, "TOUCH");
+                }
+                int n = touchInFrames.incrementAndGet();
+                if (touchLogCount < 20) {
+                    touchLogCount++;
+                    d("← TOUCH " + f.messageId + " (" + nameOf(f.messageId) + ") 长度=" + body.length
+                            + " 第" + n + "帧 hex=" + hexOf(body, 32));
+                } else if (n % 50 == 0) {
+                    d("← TOUCH 收帧累计=" + n + " 最近 messageId=" + f.messageId
+                            + " 长度=" + body.length);
+                }
+                break;
+            }
             case MEDIA:
             case TTS:
             case VR:
@@ -563,6 +600,31 @@ public final class CarLifeLink {
             default:
                 break;
         }
+    }
+
+    /**
+     * 取前 {@code limit} 字节的 hex 文本，超长以省略号收尾，空数组显式标出。
+     *
+     * <p>只用于日志取证，不参与任何协议解析：现场只有一次机会，
+     * 把原始字节原样落到日志里比事后猜格式更有用。
+     */
+    static String hexOf(byte[] data, int limit) {
+        if (data.length == 0) {
+            return "（空）";
+        }
+        int shown = Math.min(data.length, Math.max(limit, 1));
+        StringBuilder sb = new StringBuilder(shown * 3 + 16);
+        for (int i = 0; i < shown; i++) {
+            if (i > 0) {
+                sb.append(' ');
+            }
+            sb.append(Character.forDigit((data[i] >> 4) & 0xF, 16))
+                    .append(Character.forDigit(data[i] & 0xF, 16));
+        }
+        if (data.length > shown) {
+            sb.append(" …（共 ").append(data.length).append(" 字节）");
+        }
+        return sb.toString();
     }
 
     // ------------------------------------------------------------ 控制面

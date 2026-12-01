@@ -176,6 +176,19 @@ final class TailingConnection implements AutoCloseable {
                         }
                         long time=System.currentTimeMillis();response=new JSONObject().put("time",time).put("currentTime",time+TimeZone.getDefault().getOffset(time)).put("currentTimeZone",TimeZone.getDefault().getID()).toString();break;
                     }
+                    case 0x10350: {
+                        // 手把多功能键（PXC C2P 66384 = ECP_C2P_SEND_BTN_EVENT_TO_PHONE）。
+                        // 官方 EasyConn SDK 里载荷模型是 MultifunctionKey
+                        // （keyFunction = ECP_BTN_KEY_* / keyType = CLICK|DOUBLE_CLICK|LONG_PRESS / timeSpan），
+                        // 实例字段三个：int、int、long → 极可能是 16 字节定长二进制，字节序未验证。
+                        // 本轮只把原始字节打出来：先证实仪表到底发不发这条命令，解析留到有实车样本之后。
+                        // 若看到「32 字节」说明外面还包了一层，不能按 4+4+8 硬解。
+                        // reply=false 与 default 分支一致（不回包）：0x10350 的应答格式没有任何证据。
+                        if(!cfmoto())throw new IOException("未支持的 "+brand()+" 协商命令 0x10350");
+                        listener.log(brand()+"多功能键事件 0x10350（"+m.payload().length+" 字节）"+hex(m.payload()));
+                        reply=false;
+                        break;
+                    }
                     case 0x80000010:reply=false;break;
                     case 0x20021:case 0x20031:reply=false;break; // Responses, never requests.
                     default:
@@ -235,6 +248,23 @@ final class TailingConnection implements AutoCloseable {
                 .put("enableAccessibility",false).put("enableAOAHid",false).put("mode",mode).toString();
     }
     private static JSONObject json(TailingProtocol.Message m)throws Exception{return new JSONObject(new String(m.payload(),StandardCharsets.UTF_8));}
+    /**
+     * 前 32 字节的 hex 文本，超长以省略号收尾，空载荷显式标出。
+     *
+     * <p>为什么要有长度上限：载荷格式未解，一条未知命令可能带很大的体，
+     * 原样 dump 会把导出日志刷爆。只用于取证，不参与任何解析。
+     */
+    private static String hex(byte[] data) {
+        if(data==null||data.length==0)return "（空载荷）";
+        int limit=Math.min(data.length,32);
+        StringBuilder b=new StringBuilder(limit*3+16);
+        for(int i=0;i<limit;i++) {
+            if(i>0)b.append(' ');
+            b.append(Character.forDigit((data[i]>>4)&15,16)).append(Character.forDigit(data[i]&15,16));
+        }
+        if(data.length>limit)b.append(" …（共 ").append(data.length).append(" 字节）");
+        return b.toString();
+    }
     /** 官方 App 的部分 JSON 以 NUL 结尾；解析失败时按空对象处理，避免为可选字段中断会话。 */
     private static JSONObject jsonOrEmpty(TailingProtocol.Message m){
         try{return json(m);}catch(Exception e){return new JSONObject();}
