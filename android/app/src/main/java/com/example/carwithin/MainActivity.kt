@@ -457,9 +457,34 @@ class MainActivity : ComponentActivity() {
                                 result = UpdateResult(release.name, release.notes.ifBlank { release.tag }, url = release.url)
                             }
                             Page.DIAGNOSTICS -> {
+                                // 自测要往一个真的 SurfaceView 上出图。没连车机时主页**根本不挂**
+                                // 预览（Home() 里 `carLifeRunning && showLiveSurface` 才挂），
+                                // 所以自测自带一块：点了才出现，测完留在那儿可以再点一次。
+                                var selfTestArmed by remember { mutableStateOf(false) }
+                                val selfTestView = remember { mutableStateOf<SurfaceView?>(null) }
                                 Group("CarLife") {
                                     Setting(Icons.AutoMirrored.Outlined.ArrowForward, Blue, "仅连接 CarLife", enabled = !state.carLifeRunning && service != null) {
                                         service?.startCarLife()
+                                    }
+                                    Rule()
+                                    // 本机编码器造一路 1024×576@30fps 的流喂给自己的解码器，
+                                    // 量「帧到达 → 上屏」。判读方法写在 runDecodeSelfTest 的注释里。
+                                    Setting(Icons.Outlined.Build, Indigo, "本机自测：解码延迟",
+                                        when {
+                                            state.carLifeRunning -> "先停止 CarLife"
+                                            selfTestView.value == null -> "无需连车机，约 6 秒"
+                                            else -> "再测一次"
+                                        },
+                                        enabled = !state.carLifeRunning) {
+                                        val surface = selfTestView.value?.holder?.surface
+                                        if (surface != null && surface.isValid) {
+                                            service?.runDecodeSelfTest(surface) { summary ->
+                                                result = UpdateResult("本机自测：解码延迟", summary)
+                                            }
+                                        } else {
+                                            // 第一下先把画面挂出来，surfaceCreated 里会自动开跑。
+                                            selfTestArmed = true
+                                        }
                                     }
                                     Rule()
                                     // 进入本页时重新扫目录：文件在实时增长，记住旧列表会显示过期的大小。
@@ -473,6 +498,34 @@ class MainActivity : ComponentActivity() {
                                     Setting(Icons.Outlined.Info, Indigo, "日志文件位置") {
                                         result = UpdateResult("日志文件位置", diagLocation())
                                     }
+                                }
+                                if (selfTestArmed) {
+                                    // 这块就是自测的出图目标：必须是真的 SurfaceView，
+                                    // 解码器 configure 时把 Surface 交进去，帧才会上屏。
+                                    // 建好就开跑，跑完弹结果；画面留着可以「再测一次」。
+                                    AndroidView(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                                            .aspectRatio(16f / 9f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(UiColor(0xFF080F24)),
+                                        factory = { context ->
+                                            SurfaceView(context).also { view ->
+                                                selfTestView.value = view
+                                                view.holder.addCallback(object : SurfaceHolder.Callback {
+                                                    override fun surfaceCreated(holder: SurfaceHolder) {
+                                                        service?.runDecodeSelfTest(holder.surface) { summary ->
+                                                            result = UpdateResult("本机自测：解码延迟", summary)
+                                                        }
+                                                    }
+
+                                                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+                                                    override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+                                                })
+                                            }
+                                        },
+                                    )
                                 }
                                 Group("连接日志") {
                                     if (state.logs.isEmpty()) Text("暂无日志", Modifier.padding(16.dp))

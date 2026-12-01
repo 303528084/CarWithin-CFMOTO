@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -73,7 +75,12 @@ class ProjectionService : Service() {
     private val mutableState = MutableStateFlow(ProjectionState())
     internal val state = mutableState.asStateFlow()
     private val preview = VideoPreview()
-    private var previewSurface: Surface? = null
+    /**
+     * 预览 SurfaceView 的 Surface。UI 线程写、`decode-selftest` 线程读，**必须 volatile**：
+     * 自测启动时要在循环里等它建好，非 volatile 的字段会被 JIT 把读操作提到循环外，
+     * 于是永远读到初始的 null（实测就是这样，等满 3 秒仍报「预览画面还没就绪」）。
+     */
+    @Volatile private var previewSurface: Surface? = null
     private lateinit var p2p: P2pController
     private var route: P2pController.Route? = null
     private var source: CarLifeSession? = null
@@ -435,6 +442,176 @@ class ProjectionService : Service() {
         if (previewSurface !== surface) return
         previewSurface = null
         source?.attach(null)
+    }
+
+    // ------------------------------------------------------------ 本机自测
+
+    /** 自测线程是否在跑。连点两下会建两套编解码器抢同一个 Surface，必须挡住。 */
+    private var selfTestRunning = false
+
+    /**
+     * 本机自测：量「解码 + 渲染」这一段占多少延迟，**不需要连车机**。
+     *
+     * 为什么需要它：现场反馈「点返回、切功能特别慢」，但慢在哪一段一直没数据。整条链是
+     * 「对端画车机 UI → 编码 → 网络 → 我们解码 → 上屏」，再加上触摸反向回去，我们**只可能
+     * 改到解码和渲染这一段**。这个自测把这一段单独闭环量出来：用本机编码器造一路和 CarLife
+     * 同规格（1024×576@30fps）的流，喂给自己的解码器，压到你正在看的那个 SurfaceView 上。
+     *
+     * 判读：
+     * - 平均、峰值都在一百多毫秒以内 → 我们这段没问题，用户说的「特别慢」在对端
+     *   （CarWith 的车机 UI 渲染 + 输入派发）和触摸往返上，这里改了也白改；
+     * - 几百毫秒以上，或者 积压 一直涨 → 是我们的问题，`drain()` 只在 `feed()` 里被调
+     *   （有新帧到才释放上一帧输出，白等一个帧间隔）那处就值得改成独立输出线程。
+     *
+     * ⚠️ 这个数**系统性偏低**：真实链路里还有对端的编码、网络传输、以及它自己画 UI 的时间，
+     * 自测里全省掉了。所以它只能用来**排除「我们慢」**，不能用来证明「整条链就这么快」。
+     *
+     * [out] 由调用方给（界面上那个自测用的 SurfaceView）。这里不去抢 `previewSurface`：
+     * 没连车机时主页根本不挂 `PreviewView`（`MainActivity` 里 `carLifeRunning && showLiveSurface`
+     * 才挂），那条路径永远是 null。
+     *
+     * [onResult] 在**主线程**回调，供 UI 弹结果；同时也会 `record` 一份进日志。
+     */
+    internal fun runDecodeSelfTest(out: Surface, onResult: (String) -> Unit) {
+        if (source != null) {
+            val message = "自测前先停掉 CarLife：解码器和预览 Surface 被它占着"
+            record(message)
+            main.post { onResult(message) }
+            return
+        }
+        if (selfTestRunning) {
+            main.post { onResult("自测已经在跑了") }
+            return
+        }
+        if (!out.isValid) {
+            main.post { onResult("自测用的画面还没就绪，稍等一下再点") }
+            return
+        }
+        selfTestRunning = true
+        record("本机自测开始：本机编码 → 解码 → 上屏，约 6 秒")
+        Thread({
+            val summary = try {
+                runSelfTestLoop(out)
+            } catch (failure: Throwable) {
+                "自测失败：" + failure
+            } finally {
+                selfTestRunning = false
+            }
+            record(summary)
+            main.post { onResult(summary) }
+        }, "decode-selftest").start()
+    }
+
+    /** 跑一遍收数，返回一句可读的结论。 */
+    private fun runSelfTestLoop(out: Surface): String {
+        val width = 1024
+        val height = 576
+        val fps = 30
+        val frames = 150                     // 30fps × 5 秒
+        val frameUs = 1_000_000L / fps
+
+        // 用独立的解码器实例，不碰会话里那个（这时候会话根本没起）。
+        val decoder = SurfaceAvcDecoder(Handler(Looper.getMainLooper()))
+        val latencySum = java.util.concurrent.atomic.AtomicLong()
+        val shown = java.util.concurrent.atomic.AtomicLong()
+        decoder.onFrameShown = {
+            // 监听器里先更新 lastLatencyMs 再回调 onFrameShown，所以这里读到的就是这一帧的。
+            latencySum.addAndGet(decoder.lastLatencyMs)
+            shown.incrementAndGet()
+        }
+        decoder.attach(out)
+
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            setInteger(
+                MediaFormat.KEY_COLOR_FORMAT,
+                android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
+            )
+            setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
+        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val inputSurface = encoder.createInputSurface()
+        encoder.start()
+        val gpu = GpuEncoderSurface(inputSurface, width, height)
+
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val paint = android.graphics.Paint()
+        val info = MediaCodec.BufferInfo()
+        var sps: ByteArray? = null
+        var pps: ByteArray? = null
+        var fed = 0
+
+        try {
+            for (i in 0 until frames) {
+                val startedNs = System.nanoTime()
+                // 每帧挪一根竖条：画面真的在变，编码器才会吐出接近真实码率的帧，
+                // 解码开销才不会被「静止画面几乎全是跳过块」低估。
+                canvas.drawColor(android.graphics.Color.rgb(12, 18, 28))
+                paint.color = android.graphics.Color.rgb(240, 200, 60)
+                val barX = (i * 12) % (width - 120)
+                canvas.drawRect(barX.toFloat(), 0f, (barX + 120).toFloat(), height.toFloat(), paint)
+                gpu.submit(bitmap, i * frameUs, true)
+
+                // 把编码器已经吐出来的帧全部转手喂给解码器。
+                while (true) {
+                    val index = encoder.dequeueOutputBuffer(info, 0)
+                    if (index == MediaCodec.INFO_TRY_AGAIN_LATER) break
+                    if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val changed = encoder.outputFormat
+                        sps = changed.getByteBuffer("csd-0")?.let(::toBytes) ?: sps
+                        pps = changed.getByteBuffer("csd-1")?.let(::toBytes) ?: pps
+                        continue
+                    }
+                    if (index < 0) continue
+                    val buffer = encoder.getOutputBuffer(index)
+                    if (buffer == null) {
+                        encoder.releaseOutputBuffer(index, false)
+                        continue
+                    }
+                    val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                    if (!isConfig && info.size > 0 && sps != null && pps != null) {
+                        buffer.position(info.offset)
+                        buffer.limit(info.offset + info.size)
+                        val data = ByteArray(info.size)
+                        buffer.get(data)
+                        val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                        decoder.feed(data, key, sps, pps, i * frameUs, width, height)
+                        fed++
+                    }
+                    encoder.releaseOutputBuffer(index, false)
+                }
+
+                // 按目标帧率配速。喂太快会让解码器积压，量出来的就不是稳态延迟了。
+                val spentMs = (System.nanoTime() - startedNs) / 1_000_000
+                val restMs = frameUs / 1000 - spentMs
+                if (restMs > 0) Thread.sleep(restMs)
+            }
+        } finally {
+            runCatching { gpu.close() }      // 内部会 release inputSurface
+            runCatching { encoder.stop() }
+            runCatching { encoder.release() }
+        }
+
+        // 等最后几帧走完解码流水线再收数。
+        Thread.sleep(500)
+        val rendered = shown.get()
+        val average = if (rendered > 0) latencySum.get() / rendered else 0
+        decoder.closeCodec()
+        return "自测完成：" + fed + " 帧送入 / " + rendered + " 帧上屏" +
+            "，平均解码延迟 " + average + " ms" +
+            "，峰值 " + decoder.takePeakLatencyMs() + " ms" +
+            "，积压 " + (fed - rendered) +
+            "（不含对端编码、网络、对端画 UI 的时间）"
+    }
+
+    private fun toBytes(buffer: java.nio.ByteBuffer): ByteArray {
+        val copy = buffer.duplicate()
+        val bytes = ByteArray(copy.remaining())
+        copy.get(bytes)
+        return bytes
     }
 
     /** CarLife 七通道是否已连通。UI 用它判断「宿主已经起来了，不用再跳设置页」。 */

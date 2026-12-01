@@ -72,9 +72,20 @@ internal class SurfaceAvcDecoder(private val callbackHandler: Handler) {
                     if (activeDecoder === instance) {
                         rendered.incrementAndGet()
                         // 这一帧从「到达」到「上屏」花了多久，见 arrivals 的注释。
+                        //
+                        // ⚠️ 不能直接用 systemNanos：官方文档说它和 `System.nanoTime()` 同一
+                        // 时间基，但**实测这台机器（23113RKC6C / MIUI）给的是另一个基**。
+                        // 直接相减得到 -9100404 ms（≈ 差值正好等于系统运行时长），说明它是个
+                        // 从 0 起算的小数值，不是 nanoTime。
+                        //
+                        // 所以只做一次「同基校验」：和现在相差不到 1 秒才信它；否则退化成
+                        // 「回调触发时刻」——比真实上屏晚几毫秒（handler 派发），偏大，但方向对。
+                        val nowNs = System.nanoTime()
+                        val sameBase = kotlin.math.abs(nowNs - systemNanos) < 1_000_000_000L
+                        val shownNs = if (sameBase) systemNanos else nowNs
                         val arrived = arrivals.poll()
                         if (arrived != null) {
-                            val ms = (systemNanos - arrived) / 1_000_000
+                            val ms = (shownNs - arrived) / 1_000_000
                             lastLatencyMs = ms
                             if (ms > peakLatencyMs) peakLatencyMs = ms
                         }
