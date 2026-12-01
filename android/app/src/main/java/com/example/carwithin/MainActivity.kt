@@ -278,6 +278,8 @@ class MainActivity : ComponentActivity() {
                 AndroidView(
                     modifier = Modifier.align(Alignment.Center).size(targetWidth, targetHeight),
                     factory = { PreviewView(it, service) },
+                    // 画布协商结果变化时框尺寸可能不变，靠 update 再自检一次。
+                    update = { it.reportGeometry() },
                 )
                 TextButton(onClick = { back() }, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding()) {
                     Text("‹ 完成", color = UiColor.White)
@@ -1008,6 +1010,8 @@ private class PreviewView(context: Context, private val service: ProjectionServi
     private var dragging = false
     private var lastX = 0f
     private var lastY = 0f
+    /** 上次记录过的「框/可见/画布」三元组，避免每次布局都刷一行日志。 */
+    private var loggedGeometry: String? = null
 
     init {
         holder.addCallback(this)
@@ -1025,6 +1029,47 @@ private class PreviewView(context: Context, private val service: ProjectionServi
         cancelTouch()
         surface?.let(service::detachPreview)
         surface = null
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        reportGeometry()
+    }
+
+    /**
+     * 自检并记录「预览框尺寸 / 实际可见尺寸 / 协商画布」三者的关系。
+     *
+     * 为什么要这条日志：`send()` 用**本 View 的宽高**做归一化，`ProjectionService.touch()`
+     * 再用**协商画布**乘回去，所以框比例一旦和画布比例不一致，触摸落点就整体偏移；
+     * 框一旦比父容器大（旧版 `fillMaxWidth()+aspectRatio` 在横屏就是 460dp 塞进 411dp），
+     * 上下会被裁掉而不是被缩放——这两种错都很难靠肉眼看出来，只能靠日志。
+     *
+     * 只在「框/可见/画布」任一项变化时打一行，不随每次布局刷屏。
+     */
+    internal fun reportGeometry() {
+        val frameWidth = width
+        val frameHeight = height
+        if (frameWidth <= 0 || frameHeight <= 0) return
+        val canvas = service.state.value
+        if (canvas.width <= 0 || canvas.height <= 0) return
+        val visible = android.graphics.Rect()
+        getGlobalVisibleRect(visible)
+        val key = frameWidth.toString() + "x" + frameHeight + "|" + visible.width() + "x" +
+            visible.height() + "|" + canvas.width + "x" + canvas.height
+        if (key == loggedGeometry) return
+        loggedGeometry = key
+        val frameRatio = frameWidth.toFloat() / frameHeight
+        val canvasRatio = canvas.width.toFloat() / canvas.height
+        val drift = Math.round((frameRatio / canvasRatio - 1f) * 100f)
+        val clipped = visible.height() < frameHeight || visible.width() < frameWidth
+        DiagLog.log(
+            "UI",
+            "预览框=" + frameWidth + "x" + frameHeight +
+                " 可见=" + visible.width() + "x" + visible.height() +
+                " 画布=" + canvas.width + "x" + canvas.height +
+                " 比例差=" + drift + "%" +
+                if (clipped) " 被裁切：触摸落点与肉眼位置会不一致" else "",
+        )
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
