@@ -133,6 +133,18 @@ public final class CarLifeLink {
     static final int MSG_TOUCH_UP = 425987;
     static final int MSG_TOUCH_MOVE = 425988;
 
+    /**
+     * HU→MD 按键，body 为 protobuf {@code {1: android keycode}}（varint）。
+     *
+     * <p>手机端按它做焦点移动/确认/返回，键码就是 Android keycode（19 上、20 下、23 确认、4 返回）。
+     * 与同仓库手机端实现对齐：{@code App/CarLifeOutput.swift:715-717} 负责接收，
+     * {@code App/CarLifeOutput.swift:870-884} 是键码映射表。
+     */
+    public static final int MSG_HU_KEY = 425992;
+
+    /** 按键队列上限：超过就丢最旧的。人手连按不会真到这个量级。 */
+    private static final int MAX_PENDING_KEYS = 16;
+
     // --------------------------------------------------------------- 回调
 
     public interface Callback {
@@ -187,6 +199,9 @@ public final class CarLifeLink {
 
     private final java.util.ArrayDeque<int[]> touchQueue = new java.util.ArrayDeque<>();
     private volatile boolean touchThreadStarted;
+    /** 按键队列元素 = {keycode, viaTouch ? 1 : 0}。 */
+    private final java.util.ArrayDeque<int[]> keyQueue = new java.util.ArrayDeque<>();
+    private volatile boolean keyThreadStarted;
     private volatile String lastStep = "刚连上";
     private int cmdLogCount;
     /** 网卡枚举失败只提示一次，避免每轮重试都刷一条。 */
@@ -827,6 +842,96 @@ public final class CarLifeLink {
                     writeFrame(Channel.TOUCH, cmd[0], wire);
                 } catch (Exception e) {
                     d("触控发送失败：" + e);
+                }
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ 按键
+
+    /**
+     * 由 Android keycode 组装 {@link #MSG_HU_KEY} 的 body：protobuf {@code {1: keycode}}（varint）。
+     *
+     * <p>只写 field 1，wiretype 0，所以结果恒为 {@code 0x08 + varint(keycode)}：
+     * 19 → {@code 08 13}、20 → {@code 08 14}、23 → {@code 08 17}、4 → {@code 08 04}。
+     * 抽成纯函数是为了让 JVM 单测能直接断言字节序列，不必起 socket。
+     */
+    static byte[] keyBody(int keycode) {
+        return new Proto.Writer().int32(1, keycode).toByteArray();
+    }
+
+    /**
+     * 按键发往哪个通道：默认 CMD(7240)，{@code viaTouch=true} 时走 TOUCH(9340)。
+     *
+     * <p>目前的手机端收哪一条不确定，两条都得能发，这是本轮唯一的验证变量。
+     */
+    static Channel keyChannel(boolean viaTouch) {
+        return viaTouch ? Channel.TOUCH : Channel.CMD;
+    }
+
+    /** 发送按键，默认走 CMD 通道。可以从 UI 线程调用，真正的写 socket 在 carlife-key 线程。 */
+    public boolean key(int keycode) {
+        return key(keycode, false);
+    }
+
+    /**
+     * 发送按键。
+     *
+     * <p>不能在主线程直接写 socket（会抛 {@code NetworkOnMainThreadException}），
+     * 与 {@link #touch(int, int, int)} 一样先入队，由 {@code carlife-key} 守护线程取出后写帧。
+     *
+     * @param keycode  Android keycode（19 上、20 下、23 确认、4 返回）
+     * @param viaTouch {@code true} 走 TOUCH(9340)，{@code false} 走 CMD(7240)
+     * @return 是否已入队；目标通道未连接或会话已关闭时返回 {@code false}
+     */
+    public boolean key(int keycode, boolean viaTouch) {
+        if (closed) {
+            return false;
+        }
+        Channel target = keyChannel(viaTouch);
+        Socket s = sockets.get(target);
+        if (s == null || !s.isConnected()) {
+            d("按键未发送：keycode=" + keycode + " 通道=" + target.name() + " 未连接");
+            return false;
+        }
+        synchronized (keyQueue) {
+            if (keyQueue.size() > MAX_PENDING_KEYS) {
+                keyQueue.poll(); // 按键是瞬时事件：积压时丢最旧的，比排队更接近真机手感
+            }
+            keyQueue.add(new int[]{keycode, viaTouch ? 1 : 0});
+            ensureKeyThread();
+            keyQueue.notifyAll();
+        }
+        return true;
+    }
+
+    private void ensureKeyThread() {
+        if (keyThreadStarted) {
+            return;
+        }
+        keyThreadStarted = true;
+        daemon("carlife-key", () -> {
+            while (running && !closed) {
+                int[] item;
+                synchronized (keyQueue) {
+                    if (keyQueue.isEmpty()) {
+                        try {
+                            keyQueue.wait(200);
+                        } catch (InterruptedException ignored) {
+                        }
+                        continue;
+                    }
+                    item = keyQueue.poll();
+                }
+                int keycode = item[0];
+                Channel target = keyChannel(item[1] != 0);
+                try {
+                    byte[] body = keyBody(keycode);
+                    byte[] wire = encryptionOn ? aesOrThrow(Cipher.ENCRYPT_MODE, body) : body;
+                    writeFrame(target, MSG_HU_KEY, wire);
+                    d("发送车机按键 keycode=" + keycode + " 通道=" + target.name());
+                } catch (Exception e) {
+                    d("按键发送失败：keycode=" + keycode + " 通道=" + target.name() + " " + e);
                 }
             }
         });
