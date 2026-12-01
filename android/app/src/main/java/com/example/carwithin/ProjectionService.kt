@@ -70,6 +70,9 @@ class ProjectionService : Service() {
     private var output: InstrumentOutput? = null
     private var foreground = false
     private var autoOutput = false
+    /** 上一条进入日志区的文案与时刻，用于 2 秒内的重复抑制（多线程写，故用 volatile）。 */
+    @Volatile private var lastRecorded: String? = null
+    @Volatile private var lastRecordedAt = 0L
     private val settings by lazy { getSharedPreferences("projection", MODE_PRIVATE) }
 
     override fun onCreate() {
@@ -172,6 +175,17 @@ class ProjectionService : Service() {
         val remote = DirectProbe.parseIpv4(host)
         if (remote == null) {
             record("仪表地址格式不对：$host")
+            return
+        }
+        // 春风热点本身没有网关（系统里「路由器」显示 0.0.0.0），用户很容易把 0.0.0.0、
+        // 网段地址（192.168.0.0）或广播地址（192.168.0.255）当成仪表地址照抄进来。
+        // 这些地址不可能是一台在跑的仪表，必须当场拦下并给出正确填法，否则后面只会
+        // 表现成「同网段找不到地址」或长时间连不上，排查成本极高。
+        val typed = DirectProbe.text(remote)
+        if (typed == "0.0.0.0" || typed == "255.255.255.255" ||
+            typed.endsWith(".0") || typed.endsWith(".255")
+        ) {
+            record("$typed 不是仪表地址——那是热点没有网关。请填仪表自己的地址，通常是 192.168.0.1")
             return
         }
         val candidates = localIpv4Candidates()
@@ -400,6 +414,13 @@ class ProjectionService : Service() {
 
     internal fun record(message: String) {
         if (message.isBlank()) return
+        // 同一条 reason 常由两条路径各记一次：CarLifeLink 先 state("等待手机端监听超时")，
+        // 紧接着 onClosed 带着同一句话进 finishSource。2 秒内的完全重复只保留第一条，
+        // 否则日志区会被同一句占掉两行（连打两行看起来像「超时了两次」）。
+        val now = SystemClock.elapsedRealtime()
+        if (message == lastRecorded && now - lastRecordedAt < RECORD_DEDUPE_MS) return
+        lastRecorded = message
+        lastRecordedAt = now
         android.util.Log.i("CarWithin", message)
         // 同一份文案再进文件日志：协议栈经 CarLifeLink 的 sink 也走这条路，
         // 所以握手/断流的细节会自动落盘，UI 侧的 30 行缓冲只负责「当场看」。
@@ -652,6 +673,9 @@ class ProjectionService : Service() {
     companion object {
         private const val CHANNEL = "projection"
         private const val STOP = "com.example.carwithin.STOP_PROJECTION"
+
+        /** 日志去重窗口：同一句话在这个时间内重复出现只记第一条。 */
+        private const val RECORD_DEDUPE_MS = 2_000L
 
         /**
          * 直连用的合成 Target：只为满足 `P2pController.Route` 的类型要求。
