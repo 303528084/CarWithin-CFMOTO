@@ -127,6 +127,15 @@ private const val HOST_POLL_MS = 2_000L
 /** 跳转后最多等多久，超时就不再自动切回（用户可能正需要停在 CarWith 页里）。 */
 private const val HOST_WATCH_MAX_MS = 40_000
 
+/**
+ * 主页是否显示「一键连」按钮。
+ *
+ * 2026-12-01 用户要求：按钮从主页隐掉，主页恢复成「状态 + 启动」两段式，
+ * 但**功能不取消** —— `ProjectionService.oneTapConnect()` / `scanThenConnect()` 一行没删，
+ * 仍可被调用，只是不再占首屏。要重新露出来，把这个常量改 `true` 即可，不用改别处。
+ */
+private const val SHOW_ONE_TAP_BUTTON = false
+
 class MainActivity : ComponentActivity() {
     private var projection by mutableStateOf<ProjectionService?>(null)
     private var bound = false
@@ -612,42 +621,9 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                 ) { Text(if (state.carLifeRunning) "停止 CarLife" else "启动本机 CarLife") }
-                // 一键连：把「连仪表 + 起 CarLife + 推流」压成一次点击。
-                // 走不通的唯一原因是当前 Wi-Fi 不在仪表网段（Android 10 起第三方应用无权静默入网），
-                // 所以失败时把两边地址摊开并直接给一个去连 Wi-Fi 的入口。
-                // 位置在「启动本机 CarLife」下方（用户 2026-12-01 指定）：卡片第一眼要看到的是
-                // 「本机 CarLife 起来没有、有没有画面」，一键连是看完状态后的动作，不是入口。
-                var oneTapProblem by remember { mutableStateOf<String?>(null) }
-                // 连接状态一变就重读：首次连成功后这里要从「未记录」立刻变成实际地址。
-                val savedTarget = remember(state.connected, state.outputRunning) { service.savedDirectHost() }
-                Button(
-                    onClick = {
-                        val problem = service.oneTapConnect()
-                        oneTapProblem = problem
-                        // 流程起来了才兜底拉宿主；链路一通会自动切回本页。
-                        if (problem == null) scheduleHostFallback(service)
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("一键连", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                }
-                Text(
-                    if (savedTarget != null) "上次仪表：$savedTarget · 点了就连它并推流"
-                    else "上次仪表：未记录 · 会扫描本机网段自动找",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                oneTapProblem?.let { message ->
-                    AlertDialog(
-                        onDismissRequest = { oneTapProblem = null },
-                        title = { Text("一键连没走通") },
-                        text = { Text(message) },
-                        confirmButton = {
-                            TextButton(onClick = { oneTapProblem = null; openWifiPanel() }) { Text("去连车机 Wi-Fi") }
-                        },
-                        dismissButton = { TextButton(onClick = { oneTapProblem = null }) { Text("知道了") } },
-                    )
-                }
+                // 一键连按钮默认隐藏（见 SHOW_ONE_TAP_BUTTON）：主页按用户要求恢复成
+                // 「状态 + 启动」两段式。底层 oneTapConnect() 仍在，改常量即可重新露出。
+                if (SHOW_ONE_TAP_BUTTON) OneTapButton(service, state)
             }
         }
         Group("输出") {
@@ -661,6 +637,51 @@ class MainActivity : ComponentActivity() {
                 }
                 Setting(ImageVector.vectorResource(R.drawable.ic_output_screen), Blue, status) { showOutput() }
             }
+        }
+    }
+
+    /**
+     * 「一键连」按钮（一次性测试入口）。
+     *
+     * 2026-12-01 用户把它从主页隐掉了（[SHOW_ONE_TAP_BUTTON] = false），但**功能不取消**：
+     * 这里只是把 [ProjectionService.oneTapConnect] 包成一次点击，逻辑与它显形时一版一致。
+     * 留着它的意义是——上车验「不手点投送」这条路时，把常量改 `true` 重新编译就回来了。
+     *
+     * 走不通的唯一原因是当前 Wi-Fi 不在仪表网段（Android 10 起第三方应用无权静默入网），
+     * 所以失败时把两边地址摊开，并直接给一个去连 Wi-Fi 的入口。
+     */
+    @Composable
+    private fun OneTapButton(service: ProjectionService, state: ProjectionState) {
+        var oneTapProblem by remember { mutableStateOf<String?>(null) }
+        // 连接状态一变就重读：首次连成功后这里要从「未记录」立刻变成实际地址。
+        val savedTarget = remember(state.connected, state.outputRunning) { service.savedDirectHost() }
+        Button(
+            onClick = {
+                val problem = service.oneTapConnect()
+                oneTapProblem = problem
+                // 流程起来了才兜底拉宿主；链路一通会自动切回本页。
+                if (problem == null) scheduleHostFallback(service)
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Text("一键连", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        }
+        Text(
+            if (savedTarget != null) "上次仪表：$savedTarget · 点了就连它并推流"
+            else "上次仪表：未记录 · 会扫描本机网段自动找",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        oneTapProblem?.let { message ->
+            AlertDialog(
+                onDismissRequest = { oneTapProblem = null },
+                title = { Text("一键连没走通") },
+                text = { Text(message) },
+                confirmButton = {
+                    TextButton(onClick = { oneTapProblem = null; openWifiPanel() }) { Text("去连车机 Wi-Fi") }
+                },
+                dismissButton = { TextButton(onClick = { oneTapProblem = null }) { Text("知道了") } },
+            )
         }
     }
 
