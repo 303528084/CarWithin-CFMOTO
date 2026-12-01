@@ -10,11 +10,13 @@ import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pDevice
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Surface
 import com.example.carwithin.vendor.carlife.CarLifeAddresses
@@ -70,6 +72,9 @@ class ProjectionService : Service() {
     private var output: InstrumentOutput? = null
     private var foreground = false
     private var autoOutput = false
+    /** 锁屏保活用的两把锁，见 [acquireLocks]；会话结束必须释放，否则会一直耗电。 */
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     /** 上一条进入日志区的文案与时刻，用于 2 秒内的重复抑制（多线程写，故用 volatile）。 */
     @Volatile private var lastRecorded: String? = null
     @Volatile private var lastRecordedAt = 0L
@@ -443,11 +448,56 @@ class ProjectionService : Service() {
             .build()
         startForeground(1, notification)
         foreground = true
+        // 前台服务只保住进程，不保证 CPU 不休眠：锁屏后主线程心跳会整段停摆，
+        // 对端等不到回应就主动断开。所以会话存续期间必须再持两把锁。
+        acquireLocks()
+    }
+
+    /**
+     * 锁屏保活：PARTIAL_WAKE_LOCK 让 CPU 息屏后不休眠，Wi-Fi 高性能锁避免链路降速。
+     *
+     * 依据现场日志 diag-20261201-180208.log：18:07:51→18:08:12 心跳静默 20.7s、
+     * 18:09:12→18:09:42 静默 30.2s，两次解冻后立刻 EOFException；链路是 wlan0 → 仪表。
+     * 只在会话运行期间持有，[releaseLocks] 在会话结束与服务销毁时释放。
+     */
+    private fun acquireLocks() {
+        if (wakeLock?.isHeld == true) return
+        try {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CarWithin:projection")
+                .apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            record("已持有 CPU 唤醒锁：锁屏后不再休眠")
+        } catch (e: Exception) {
+            // 拿不到锁不致命，只是退回原来「锁屏可能断流」的行为，必须留痕而不是静默。
+            record("CPU 唤醒锁申请失败：" + (e.message ?: e.javaClass.simpleName) + "，锁屏后可能仍会断流")
+        }
+        try {
+            @Suppress("DEPRECATION")
+            val lock = getSystemService(WifiManager::class.java)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "CarWithin:wifi")
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wifiLock = lock
+            record("已持有 Wi-Fi 高性能锁：息屏不降速")
+        } catch (e: Exception) {
+            record("Wi-Fi 锁申请失败：" + (e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    private fun releaseLocks() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        wifiLock?.let { if (it.isHeld) it.release() }
+        wifiLock = null
     }
 
     private fun releaseForegroundIfIdle() {
         if (source == null && output == null && foreground) {
             foreground = false
+            releaseLocks()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -460,6 +510,7 @@ class ProjectionService : Service() {
         source = null
         session?.close()
         p2p.close()
+        releaseLocks()
         receiver.shutdownNow()
         sender.shutdown()
         main.removeCallbacksAndMessages(null)

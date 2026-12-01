@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 锁屏保活：前台服务只保证进程不被回收，不保证 CPU 不休眠。没有这把锁，锁屏后
+         主线程心跳线程停摆，对端等不到回应就主动断开（现场日志 diag-20261201-180208）。 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
     <!-- 本机 CarLife 宿主探测（Android 11+ 包可见性）：OPPO Car+、小米 CarWith 本体
          （com.miui.carlink，旧名 com.xiaomi.carwith 真机不存在已移除）、
