@@ -204,6 +204,16 @@ class ProjectionService : Service() {
         null
     }
 
+    /**
+     * 本机 Wi-Fi 侧 IPv4。
+     *
+     * 给「自动查找仪表」兜底用：Android 13+ 上 `WifiManager.dhcpInfo` 需要附近设备权限，拿不到时
+     * 直接枚举网卡还能拿到地址，否则现场就只能靠用户手填 IP。
+     */
+    internal fun localWifiAddress(): String? = localIpv4Candidates()
+        .firstOrNull { CarLifeAddresses.isWifiInterface(it.first) }
+        ?.let { DirectProbe.text(it.second) }
+
     internal fun selectFps(fps: Int) {
         if (source != null || output != null || fps !in listOf(20, 25, 30)) return
         mutableState.update { it.copy(fps = fps) }

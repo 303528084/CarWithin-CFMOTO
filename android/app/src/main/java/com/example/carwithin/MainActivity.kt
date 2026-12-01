@@ -651,7 +651,10 @@ class MainActivity : ComponentActivity() {
      * 找不到时明确回一句「无应答」，别让人干等。
      */
     private fun findDirect(update: (Boolean) -> Unit) {
-        val local = DirectProbe.parseIpv4(localWifiIp())
+        // dhcpInfo 在 Android 13+ 要附近设备权限，拿不到就回落到枚举网卡得到的 Wi-Fi 地址，
+        // 否则现场这条「零输入」的路会直接失效。
+        val text = localWifiIp().ifBlank { projection?.localWifiAddress().orEmpty() }
+        val local = DirectProbe.parseIpv4(text)
         if (local == null) {
             toast("没有拿到本机 Wi-Fi 地址，请先连上仪表热点")
             return
