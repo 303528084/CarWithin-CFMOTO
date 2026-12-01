@@ -34,6 +34,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -160,6 +163,11 @@ class MainActivity : ComponentActivity() {
         }
         var checking by remember { mutableStateOf(false) }
         var result by remember { mutableStateOf<UpdateResult?>(null) }
+        // 直连仪表：输入框默认填热点网关，自动查找复用同一个 /24 探测。
+        var directDialog by remember { mutableStateOf(false) }
+        var directText by remember { mutableStateOf("") }
+        var scanning by remember { mutableStateOf(false) }
+        fun findDirectNow() = findDirect { scanning = it }
         val service = projection
         val state = service?.state?.collectAsState()?.value ?: ProjectionState()
         val idle = service != null && !state.carLifeRunning && !state.outputRunning && !state.connecting
@@ -278,7 +286,12 @@ class MainActivity : ComponentActivity() {
                                 if (service == null) Text("正在启动投屏服务…")
                                 else Home(service, state, { showOutput(Page.HOME) }, { page = Page.FULLSCREEN }, visiblePage == page)
                             }
-                            Page.OUTPUT -> if (service != null) Output(service, state)
+                            Page.OUTPUT -> if (service != null) Output(
+                                service, state,
+                                askDirect = { directText = gatewayIp(); directDialog = true },
+                                findDirect = { findDirectNow() },
+                                scanning = scanning,
+                            )
                             Page.SETTINGS -> {
                                 Group("连接与画面") {
                                     Setting(Icons.Outlined.Share, Blue, "当前输出", state.model.title) { showOutput(Page.SETTINGS) }
@@ -395,6 +408,37 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+        if (directDialog) {
+            AlertDialog(
+                onDismissRequest = { directDialog = false },
+                title = { Text("仪表 IP 直连") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "先让手机连上仪表自己的热点，再填仪表 IP。仪表做热点时它就是手机的默认网关，" +
+                                "通常已经替你填好。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            directText,
+                            { directText = it },
+                            singleLine = true,
+                            label = { Text("仪表 IP") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val ip = directText.trim()
+                        directDialog = false
+                        projection?.connectDirect(ip)
+                    }) { Text("连接") }
+                },
+                dismissButton = { TextButton(onClick = { directDialog = false }) { Text("取消") } },
+            )
         }
         result?.let { detail ->
             AlertDialog(
@@ -515,8 +559,15 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Output(service: ProjectionService, state: ProjectionState) {
+    private fun Output(
+        service: ProjectionService,
+        state: ProjectionState,
+        askDirect: () -> Unit,
+        findDirect: () -> Unit,
+        scanning: Boolean,
+    ) {
         var showModels by remember { mutableStateOf(false) }
+        val gateway = remember { gatewayIp() }
         Group("输出设置") {
             Box {
                 Setting(Icons.Outlined.Share, Indigo, "当前输出", state.model.title,
@@ -532,6 +583,14 @@ class MainActivity : ComponentActivity() {
             }
             Rule()
             Setting(Icons.Outlined.CheckCircle, Blue, state.connection)
+            // 春风 6.2 寸走的是「仪表热点 + 普通 TCP」：CarWith 开热点时 P2P 必 BUSY，
+            // 所以这里给一条绕开 Wi-Fi Direct 的直连入口，填 IP 或让 App 自己在 /24 里找。
+            Rule()
+            Setting(ImageVector.vectorResource(R.drawable.ic_output_screen), Indigo, "直接输入仪表 IP",
+                gateway.ifBlank { null }) { askDirect() }
+            Rule()
+            Setting(Icons.Outlined.Search, Orange, "自动查找仪表",
+                if (scanning) "正在扫描…" else null, enabled = !scanning) { findDirect() }
             if (!state.connected && !state.connecting) {
                 Rule()
                 Setting(Icons.Outlined.Search, Blue, "扫描仪表", onClick = ::scan)
@@ -563,6 +622,60 @@ class MainActivity : ComponentActivity() {
         }
         Text("让仪表进入投屏模式，再扫描并选择对应设备。", Modifier.padding(horizontal = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
+
+    /**
+     * 仪表做热点时，手机的默认网关就是仪表自己。
+     *
+     * 取不到（例如 13+ 未授权附近设备、或压根没连 Wi-Fi）就返回空串，让输入框空着由用户手填；
+     * `dhcpInfo` 里的地址是小端 int，转换交给 [DirectProbe.dhcpText] 以便单测。
+     */
+    private fun gatewayIp(): String {
+        val info = runCatching { wifiManager()?.dhcpInfo }.getOrNull() ?: return ""
+        return DirectProbe.dhcpText(info.gateway)
+    }
+
+    /** 本机 Wi-Fi 地址（热点场景下与仪表同在 /24），自动查找用它算网段。 */
+    private fun localWifiIp(): String {
+        val info = runCatching { wifiManager()?.dhcpInfo }.getOrNull() ?: return ""
+        return DirectProbe.dhcpText(info.ipAddress)
+    }
+
+    private fun wifiManager(): android.net.wifi.WifiManager? =
+        applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+
+    /**
+     * 自动查找仪表：在本机 Wi-Fi 所在 /24 上并发探 10930，命中就自动直连。
+     *
+     * 现场没有电脑，用户对着仪表屏也不知道 IP 是多少，所以必须有这条「零输入」的路径；
+     * 找不到时明确回一句「无应答」，别让人干等。
+     */
+    private fun findDirect(update: (Boolean) -> Unit) {
+        val local = DirectProbe.parseIpv4(localWifiIp())
+        if (local == null) {
+            toast("没有拿到本机 Wi-Fi 地址，请先连上仪表热点")
+            return
+        }
+        update(true)
+        toast("正在扫描 " + DirectProbe.text(local) + "/24 的 " + DirectProbe.PORT + " …")
+        val hit = java.util.concurrent.atomic.AtomicBoolean(false)
+        DirectProbe.scan(
+            local,
+            onFound = { found ->
+                hit.set(true)
+                runOnUiThread {
+                    update(false)
+                    toast("找到仪表 $found，正在直连")
+                    projection?.connectDirect(found)
+                }
+            },
+            onDone = {
+                runOnUiThread {
+                    update(false)
+                    if (!hit.get()) toast("本网段 " + DirectProbe.PORT + " 无应答，请确认仪表已进入投屏页面")
+                }
+            },
+        )
     }
 
     /** 「N 个文件 · X KB」副标题：现场同事一眼能看出日志到底有没有写出来。 */

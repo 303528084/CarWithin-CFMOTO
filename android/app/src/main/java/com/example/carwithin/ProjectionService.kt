@@ -7,6 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.p2p.WifiP2pDevice
 import android.os.Binder
 import android.os.Handler
@@ -14,11 +17,15 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
+import com.example.carwithin.vendor.carlife.CarLifeAddresses
 import com.example.carwithin.vendor.carlife.CarLifeLink
 import com.example.carwithin.vendor.media.H264Decoder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.Collections
 import java.util.concurrent.Executors
 
 internal data class ProjectionState(
@@ -122,6 +129,80 @@ class ProjectionService : Service() {
     }
 
     internal fun disconnect() = p2p.disconnect()
+
+    /**
+     * 仪表 IP 直连：手工构造一条路由，绕开 Wi-Fi Direct 直接把 PXC 会话打到仪表 IP。
+     *
+     * 为什么需要它：春风 6.2 寸是「仪表开热点 + 普通 TCP」，而 CarWith 开热点时 AP 与 P2P 不能并存，
+     * `discoverPeers` 必然 reason=2（BUSY），现场 P2P 这条路永远不通。仪表只校验 HUID 非空、
+     * 不校验 HUName，所以这里用一个合成 [Target] 就能满足 `Route` 的类型要求。
+     *
+     * 全程只记录、不抛异常：现场没有电脑，用户只能靠日志复盘。
+     */
+    internal fun connectDirect(host: String) {
+        val remote = DirectProbe.parseIpv4(host)
+        if (remote == null) {
+            record("仪表地址格式不对：$host")
+            return
+        }
+        val candidates = localIpv4Candidates()
+        val local = DirectProbe.pickLocal(remote, candidates.map { it.second })
+        if (local == null) {
+            record("本机没有和 " + DirectProbe.text(remote) + " 同网段的地址，请先连上仪表热点")
+            return
+        }
+        val iface = candidates.firstOrNull { it.second == local }?.first.orEmpty()
+        val network = wifiNetwork()
+        val next = P2pController.Route(
+            Target(DIRECT_TARGET_NAME, DIRECT_TARGET_MAC), iface, local, remote, network,
+        )
+        // 换路由前先收掉旧会话，否则旧仪表还占着 10920/10922 会让新会话 bind 失败。
+        stopOutput("正在切换为仪表直连…")
+        route = next
+        mutableState.update { it.copy(
+            connected = true,
+            connecting = false,
+            connection = "直连 " + DirectProbe.text(remote),
+            output = if (source == null) "等待 CarLife 画面" else it.output,
+        ) }
+        record("仪表直连：" + iface + " " + DirectProbe.text(local) + " → " + DirectProbe.text(remote) +
+            (if (network != null) "（走 Wi-Fi Network）" else "（按接口地址绑定）"))
+        if (source == null) record("已切到直连路由；启动 CarLife 后会自动开始投屏")
+        startOutput(false)
+    }
+
+    /** 本机 IPv4 候选（接口名 + 地址），Wi-Fi 类接口排前面，和 P2P 的选口习惯保持一致。 */
+    private fun localIpv4Candidates(): List<Pair<String, Inet4Address>> {
+        val wifi = ArrayList<Pair<String, Inet4Address>>()
+        val other = ArrayList<Pair<String, Inet4Address>>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+            for (iface in Collections.list(interfaces)) {
+                val usable = runCatching { iface.isUp && !iface.isLoopback }.getOrDefault(false)
+                if (!usable) continue
+                for (address in Collections.list(iface.inetAddresses)) {
+                    val ipv4 = address as? Inet4Address ?: continue
+                    if (ipv4.isLoopbackAddress || ipv4.isLinkLocalAddress) continue
+                    if (!CarLifeAddresses.usableIpv4(DirectProbe.text(ipv4))) continue
+                    val entry = iface.name to ipv4
+                    if (CarLifeAddresses.isWifiInterface(iface.name)) wifi += entry else other += entry
+                }
+            }
+        } catch (error: Exception) {
+            record("枚举本机网卡失败：" + error.message)
+        }
+        return wifi + other
+    }
+
+    /** 当前活跃网络是 Wi-Fi 时返回它，交给 socket 做 Network 绑定；否则 null（按接口地址绑定）。 */
+    private fun wifiNetwork(): Network? = try {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val active = manager?.activeNetwork
+        val capabilities = active?.let { manager?.getNetworkCapabilities(it) }
+        if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) active else null
+    } catch (error: Exception) {
+        null
+    }
 
     internal fun selectFps(fps: Int) {
         if (source != null || output != null || fps !in listOf(20, 25, 30)) return
@@ -520,5 +601,13 @@ class ProjectionService : Service() {
     companion object {
         private const val CHANNEL = "projection"
         private const val STOP = "com.example.carwithin.STOP_PROJECTION"
+
+        /**
+         * 直连用的合成 Target：只为满足 `P2pController.Route` 的类型要求。
+         * 春风不校验 HUName（`TailingConnection` 只要求 HUID 非空），这个 MAC 也匹配不到任何真实
+         * P2P 设备，所以它永远不会被 P2P 侧的 `matches/matchesOwner` 命中。
+         */
+        private const val DIRECT_TARGET_NAME = "CFMOTO-DIRECT"
+        private const val DIRECT_TARGET_MAC = "02:00:00:00:00:01"
     }
 }
