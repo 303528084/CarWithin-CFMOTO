@@ -161,6 +161,13 @@ public final class CarLifeLink {
 
     private volatile boolean running;
     private volatile boolean closed;
+    /**
+     * 七个通道是否已全部连通。
+     *
+     * 谁在用：UI 要用它决定「还要不要跳去 CarWith 设置页把宿主拉起来」，以及「宿主已经
+     * 顶起来了，可以自动切回本 App」。它是 connect() 走完七端口那一刻置位的，不是连接尝试开始。
+     */
+    private volatile boolean linked;
 
     // 握手状态
     private volatile boolean versionMatched;
@@ -304,6 +311,7 @@ public final class CarLifeLink {
                     install(ch, open(chosen, ch, deadline, 800));
                 }
                 state("七个通道全部连通");
+                linked = true;
                 // 端口清单 + 总耗时：用来判断「连完立刻被打断」还是「连了半分钟才成」。
                 d("七通道连通 " + chosen + " " + portList() + " 耗时 " + elapsedMs(startedAt)
                         + "ms（第 " + attempt + " 次尝试）");
@@ -983,7 +991,13 @@ public final class CarLifeLink {
         callback.onClosed(reason);
     }
 
+    /** 七个通道是否已全部连通（UI 用它决定要不要跳去把 CarWith 拉起来）。 */
+    public boolean isLinked() {
+        return linked;
+    }
+
     private void closeSockets() {
+        linked = false;
         for (Socket s : new ArrayList<>(sockets.values())) {
             try {
                 s.close();

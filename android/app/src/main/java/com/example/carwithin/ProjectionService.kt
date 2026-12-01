@@ -428,6 +428,9 @@ class ProjectionService : Service() {
         source?.attach(null)
     }
 
+    /** CarLife 七通道是否已连通。UI 用它判断「宿主已经起来了，不用再跳设置页」。 */
+    internal fun carLifeLinked(): Boolean = source?.link?.isLinked() ?: false
+
     internal fun touch(action: Int, x: Float, y: Float): Boolean {
         val session = source ?: return false
         val width = session.link.canvasWidth

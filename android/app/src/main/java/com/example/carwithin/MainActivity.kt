@@ -13,7 +13,9 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -118,10 +120,19 @@ import kotlinx.coroutines.launch
  */
 private const val DEFAULT_CANVAS_RATIO = 1024f / 516f
 
+/** 启动 CarLife 后先给宿主多久自己起来（端口通了就不跳设置页）。 */
+private const val HOST_WAIT_MS = 6_000L
+/** 跳转后多久查一次七通道。 */
+private const val HOST_POLL_MS = 2_000L
+/** 跳转后最多等多久，超时就不再自动切回（用户可能正需要停在 CarWith 页里）。 */
+private const val HOST_WATCH_MAX_MS = 40_000
+
 class MainActivity : ComponentActivity() {
     private var projection by mutableStateOf<ProjectionService?>(null)
     private var bound = false
     private var resumed by mutableStateOf(false)
+    /** 宿主（CarWith）兜底跳转用的延时任务，退出时要撤掉。 */
+    private val ui = Handler(Looper.getMainLooper())
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             projection = (binder as ProjectionService.LocalBinder).service
@@ -593,7 +604,9 @@ class MainActivity : ComponentActivity() {
                         if (state.carLifeRunning) service.stopCarLife()
                         else {
                             service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
-                            openCarPlus(this@MainActivity, service)
+                            // 不再一上来就跳 CarWith 设置页：先给它自己起来的窗口期，
+                            // 端口通了就完全不跳（CarWith 常驻时是这样）；没通才兜底跳一次。
+                            scheduleHostFallback(service)
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -841,8 +854,44 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
         if (bound) unbindService(connection)
         super.onDestroy()
+    }
+
+    /**
+     * 宿主兜底：先给 CarWith 6 秒自己起来的窗口期，七通道没通才跳它的设置页。
+     *
+     * 为什么不能做到「完全不跳」：实测 CarWith 不常驻（进程不在、7240/8240/9340 无人监听），
+     * 而它唯一对我们导出的入口就是设置页——`CarlifeDialogActivity` 直接 start 会抛
+     * SecurityException（未导出）。所以「不跳」只在 CarWith 已经被保活的情况下成立，
+     * 这种情况下本函数根本不会触发跳转。
+     *
+     * 跳转之后不再把用户丢在设置页：每 2 秒查一次七通道，一旦连通就自动切回本 App
+     * （最多等 40 秒）。没连通就不打扰——那时用户还需要在 CarWith 页里操作。
+     */
+    private fun scheduleHostFallback(service: ProjectionService) {
+        ui.removeCallbacksAndMessages(null)
+        ui.postDelayed({
+            if (service.carLifeLinked()) return@postDelayed
+            openCarPlus(this, service)
+            watchHostReady(service, 0)
+        }, HOST_WAIT_MS)
+    }
+
+    private fun watchHostReady(service: ProjectionService, waited: Int) {
+        if (waited >= HOST_WATCH_MAX_MS) return
+        ui.postDelayed({
+            if (service.carLifeLinked()) bringSelfToFront()
+            else watchHostReady(service, waited + HOST_POLL_MS.toInt())
+        }, HOST_POLL_MS)
+    }
+
+    private fun bringSelfToFront() {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
     }
 
     /**
