@@ -13,11 +13,11 @@ internal enum class InstrumentModel(
     /**
      * 向 CarLife 请求的接收画布。
      *
-     * 为什么必须跟 [profile] 的尺寸对齐：`StreamProfile.rect()` 的 FIT 按
-     * `min(输出宽/画布宽, 输出高/画布高)` 等比缩放，两者比例不一致就只剩留边或裁剪。
-     * 例如仪表原生 1024×516（比例 1.985）遇到 CarLife 默认画布 848×480（1.767）时，
-     * 只能缩到 912×516，左右各留 56px 黑边。需要满屏的车型在这里给出与 [profile]
-     * 同尺寸的画布；不需要的沿用默认 848×480，行为不变。
+     * 为什么必须跟 [profile] 的尺寸对齐：`StreamProfile.rect()` 的 FIT 会按
+     * `min(输出宽/画布宽, 输出高/画布高)` 等比缩放，比例不一致就只剩留边或裁剪。
+     * 春风 6.2 寸是 1024×516，而 CarLife 默认画布 848×480，两者比例 1.767 vs 1.985，
+     * 缩到 912×516 后左右各留 56px 黑边——所以春风这里直接按仪表比例要画布。
+     * 其他车型沿用原来的 848×480，行为不变。
      */
     val canvasWidth: Int = InstrumentOutput.WIDTH,
     val canvasHeight: Int = InstrumentOutput.HEIGHT,
@@ -26,12 +26,14 @@ internal enum class InstrumentModel(
     NINEBOT_SEVEN("九号 7 寸（实验）", StreamProfile.sevenInch()),
     TAILING("台铃 4.3 寸", StreamProfile.tailing43()),
     ZEEHO("极核 6.2 寸", StreamProfile.zeeho62()),
+    CFMOTO_SIX("春风 6.2 寸", StreamProfile.cfmoto62(), 1024, 516),
     NINEBOT_JPEG("九号 4.3 寸（实验）", StreamProfile.jpeg43());
 
     fun matches(name: String?) = when (this) {
         NINEBOT_SEVEN -> name?.matches(Regex("DIRECT-[A-Za-z0-9]{8}")) == true
         TAILING -> DeviceCatalog.tailingCandidate(name)
         ZEEHO -> DeviceCatalog.zeehoCandidate(name)
+        CFMOTO_SIX -> DeviceCatalog.cfmotoCandidate(name)
         else -> DeviceCatalog.ninebotCandidate(name)
     }
 }

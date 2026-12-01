@@ -7,8 +7,10 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public enum Codec { H264, JPEG }
     public enum Scale { FIT, CROP, STRETCH }
     /** DIRECT sends the private RTP straight to UDP 5012 (five-inch / 4.3-inch). KCP wraps it in
-     *  the ikcp conv=3 reliable layer the seven-inch meter requires on the same port. */
-    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP }
+     *  the ikcp conv=3 reliable layer the seven-inch meter requires on the same port.
+     *  CFMOTO_PXC is a PXC session like TAILING_TCP / ZEEHO_TCP but for the CFMOTO 6.2-inch dash.
+     *  New transports MUST be appended: saved profiles store Transport.ordinal(). */
+    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, CFMOTO_PXC }
     public StreamProfile(int width,int height,int fps,int bitrate,int rotation,Scale scale) {
         this(width,height,fps,bitrate,rotation,scale,Codec.H264,80,Transport.DIRECT);
     }
@@ -29,13 +31,15 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public static StreamProfile jpeg43(){return new StreamProfile(480,272,10,1500000,0,Scale.FIT,Codec.JPEG,80);}
     public static StreamProfile tailing43(){return new StreamProfile(480,272,20,1500000,0,Scale.FIT,Codec.JPEG,80,Transport.TAILING_TCP);}
     public static StreamProfile zeeho62(){return new StreamProfile(1024,480,25,2500000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
-    public String label(){return transport==Transport.ZEEHO_TCP?"极核 6.2 寸 H.264 / TCP":transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
+    /** CFMOTO 6.2-inch dash: native 1024×515, H.264 4:2:0 needs even rows, so it is encoded at
+     *  1024×516 and the PXC media reply reports the encode size (iOS CfmotoProfile.sixInch). */
+    public static StreamProfile cfmoto62(){return new StreamProfile(1024,516,30,4500000,0,Scale.FIT,Codec.H264,80,Transport.CFMOTO_PXC);}
+    public String label(){return transport==Transport.CFMOTO_PXC?"春风 6.2 寸 H.264 / PXC":transport==Transport.ZEEHO_TCP?"极核 6.2 寸 H.264 / TCP":transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
     /**
      * 复制一份只改铺满方式的 profile。
      *
-     * <p>record 是不可变的，所以「拉伸铺满」这类开关只能换副本，不能改原对象——否则会污染
-     * {@link #defaults()} 这些静态预设（它们被单测和编解码当成基准）。
-     * 参数完全相同时返回 {@code this}，调用方可以用引用比较判断「是否真的换了铺满方式」。
+     * <p>record 是不可变的，所以「拉伸铺满」这种开关只能换副本，不能改原常量——否则会污染
+     * {@link #cfmoto62()} 这类静态预设（它们被单测和 encode/decode 当作基准）。
      */
     public StreamProfile withScale(Scale next) {
         if (next == scale) return this;
@@ -60,6 +64,9 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
         if(transport==Transport.ZEEHO_TCP && (codec!=Codec.H264 || width!=1024 || height!=480))
             throw new IllegalArgumentException("极核 TCP 模式需要 1024×480 H.264");
         if(transport==Transport.TAILING_TCP && codec!=Codec.JPEG)throw new IllegalArgumentException("台铃TCP模式仅支持JPEG");
+        // CFMOTO 6.2 inch always speaks H.264 over PXC; the media reply reports the encode size,
+        // and H.264 4:2:0 cannot take an odd row count, hence the even 516 instead of 515.
+        if(transport==Transport.CFMOTO_PXC && codec!=Codec.H264)throw new IllegalArgumentException("春风PXC模式仅支持H.264");
         if(width<64||height<64||width>1920||height>1920||(long)width*height>2073600||width%2!=0||height%2!=0)
             throw new IllegalArgumentException("宽高须为64–1920之间的偶数，总像素不超过1920×1080");
         if(fps<5||fps>30||bitrate<250000||bitrate>8000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)

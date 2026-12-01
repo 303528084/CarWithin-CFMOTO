@@ -43,7 +43,9 @@ public final class MirrorSession {
         stopped=true;
         TailingConnection connection=tailing;
         if(connection!=null) {
-            if(profile.transport()==StreamProfile.Transport.ZEEHO_TCP)connection.cancelVideoRead();
+            // Zeeho / CFMOTO block on a per-frame request read; cancelVideoRead parks the sender so
+            // close() can run the media teardown without waiting for the instrument's next pull.
+            if(profile.transport()==StreamProfile.Transport.ZEEHO_TCP||profile.transport()==StreamProfile.Transport.CFMOTO_PXC)connection.cancelVideoRead();
             else connection.close();
         }
 
@@ -61,8 +63,9 @@ public final class MirrorSession {
         if (stopped) return;
         if(profile.transport()==StreamProfile.Transport.TAILING_TCP && route!=null){runTailing();return;}
         if(profile.codec()==StreamProfile.Codec.JPEG){runJpeg();return;}
-        boolean zeeho=profile.transport()==StreamProfile.Transport.ZEEHO_TCP && route!=null;
-        TailingConnection pxc=zeeho?new TailingConnection(context,route,profile,listener):null;
+        // Zeeho and CFMOTO both run the PXC TCP session and pull one H.264 access unit per 114 request.
+        boolean pxcTcp=route!=null&&(profile.transport()==StreamProfile.Transport.ZEEHO_TCP||profile.transport()==StreamProfile.Transport.CFMOTO_PXC);
+        TailingConnection pxc=pxcTcp?new TailingConnection(context,route,profile,listener):null;
         tailing=pxc;
         MediaCodec codec=null;GpuEncoderSurface gpu=null;Bitmap bitmap=null;FileOutputStream saved=null;
         long[] packets={0},bytes={0};int frames=0,replies=0,counter=0;long lastReply=0;
@@ -247,8 +250,8 @@ public final class MirrorSession {
                 if(now>=nextStats) {
                     long elapsed=Math.max(1,now-lastStatsAt);
                     String rates=String.format(Locale.US,"来源 %.1f FPS · 编码 %.1f FPS",(sourceFrames-lastSourceFrames)*1000.0/elapsed,(frames-lastEncodedFrames)*1000.0/elapsed);
-                    listener.stats((self?"本机自检":"发送中")+" · "+rates+"\n累计编码 "+frames+" 帧 · "+(zeeho?"TCP":"RTP")+" "+packets[0]+" 包 / "+bytes[0]/1024+" KiB\n"+
-                        (self?"未发送网络数据":zeeho?"仪表已请求 "+packets[0]+" 帧": "仪表 RTCP 回应 "+replies+" 次"+(lastReply==0?"；尚无回应":"；距上次 "+(now-lastReply)/1000+" 秒")));
+                    listener.stats((self?"本机自检":"发送中")+" · "+rates+"\n累计编码 "+frames+" 帧 · "+(pxcTcp?"TCP":"RTP")+" "+packets[0]+" 包 / "+bytes[0]/1024+" KiB\n"+
+                        (self?"未发送网络数据":pxcTcp?"仪表已请求 "+packets[0]+" 帧": "仪表 RTCP 回应 "+replies+" 次"+(lastReply==0?"；尚无回应":"；距上次 "+(now-lastReply)/1000+" 秒")));
                     listener.log("FPS："+rates+"，目标 "+profile.fps()+" FPS");
                     if(kcpRef!=null)listener.log("KCP待确认/排队："+kcpRef.waitSnd()+"段");
                     listener.log(String.format(Locale.US,"手机耗时：画面合成+输入准备 %.1f ms/帧，编码提交至输出 %.1f ms/帧，待编码 %d 帧（非端到端延迟）",
@@ -266,7 +269,7 @@ public final class MirrorSession {
                 }
                 LockSupport.parkNanos(1000000);
             }
-            listener.log((self?"SELF_TEST_OK":"发送结束")+"：来源更新 "+sourceFrames+" 帧，编码 "+frames+" 帧，封包 "+packets[0]+" 个"+(zeeho?"（TCP）":"，RTCP 回应 "+replies+" 次")+
+            listener.log((self?"SELF_TEST_OK":"发送结束")+"：来源更新 "+sourceFrames+" 帧，编码 "+frames+" 帧，封包 "+packets[0]+" 个"+(pxcTcp?"（TCP）":"，RTCP 回应 "+replies+" 次")+
                 (capture==null?"":"，本机视频="+capture.getName()));
         } catch(Exception e) {if(!stopped)listener.log("会话失败："+e.getClass().getSimpleName()+" / "+e.getMessage());}
         finally {

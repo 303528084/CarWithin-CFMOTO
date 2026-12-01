@@ -58,4 +58,48 @@ public class ProfileTest {
         Target bound=new Target("DIRECT-9c4hTest","02:00:00:00:00:ab");
         assertFalse(bound.matches("DIRECT-9c4hOther","02:00:00:00:00:ac"));
     }
+    @Test public void cfmotoPresetEncodesEvenRowsForH264() {
+        StreamProfile p=StreamProfile.cfmoto62();
+        assertEquals(1024,p.width());
+        // 原生 1024×515，H.264 4:2:0 需要偶数行，因此按 1024×516 编码，媒体回应也报 1024×516。
+        assertEquals(516,p.height());
+        assertEquals(30,p.fps());
+        assertEquals(4500000,p.bitrate());
+        assertEquals(StreamProfile.Codec.H264,p.codec());
+        assertEquals(StreamProfile.Transport.CFMOTO_PXC,p.transport());
+        assertEquals(StreamProfile.Scale.FIT,p.scale());
+        assertTrue(p.label().contains("春风"));
+        assertTrue(p.isAvailable());
+        assertEquals(31,p.avcLevel());
+        assertEquals(p,StreamProfile.decode(p.encode()));
+        assertEquals(p.encode(),StreamProfile.decode(p.encode()).encode());
+    }
+    @Test public void cfmotoTransportIsAppendedSoSavedOrdinalsStayValid() {
+        StreamProfile.Transport[] values=StreamProfile.Transport.values();
+        assertEquals(StreamProfile.Transport.CFMOTO_PXC,values[values.length-1]);
+        assertEquals(0,StreamProfile.Transport.DIRECT.ordinal());
+        assertEquals(1,StreamProfile.Transport.KCP.ordinal());
+        assertEquals(2,StreamProfile.Transport.TAILING_TCP.ordinal());
+        assertEquals(3,StreamProfile.Transport.ZEEHO_TCP.ordinal());
+        assertEquals(StreamProfile.Transport.ZEEHO_TCP,StreamProfile.decode("1024,480,25,2500000,0,0,0,80,3").transport());
+        assertEquals(StreamProfile.Transport.CFMOTO_PXC,StreamProfile.decode("1024,516,30,4500000,0,0,0,80,4").transport());
+    }
+    @Test public void cfmotoCandidatesAndModelWiring() {
+        assertTrue(DeviceCatalog.cfmotoCandidate("CFMOTO-1A2B3C"));
+        assertTrue(DeviceCatalog.cfmotoCandidate("cfmoto-0f0f0f"));
+        assertTrue(DeviceCatalog.cfmotoCandidate("MotoPlay-1234"));
+        assertFalse(DeviceCatalog.cfmotoCandidate("ZEEHO-abcdef"));
+        assertFalse(DeviceCatalog.cfmotoCandidate("TL-DASH-000001"));
+        assertFalse(DeviceCatalog.cfmotoCandidate(null));
+        assertTrue(InstrumentModel.CFMOTO_SIX.matches("CFMOTO-1A2B3C"));
+        assertFalse(InstrumentModel.CFMOTO_SIX.matches("ZEEHO-abcdef"));
+        assertEquals("春风 6.2 寸",InstrumentModel.CFMOTO_SIX.getTitle());
+        assertEquals(StreamProfile.cfmoto62(),InstrumentModel.CFMOTO_SIX.getProfile());
+    }
+    @Test(expected=IllegalArgumentException.class) public void cfmotoCannotUseJpeg() {
+        new StreamProfile(1024,516,30,4500000,0,StreamProfile.Scale.FIT,StreamProfile.Codec.JPEG,80,StreamProfile.Transport.CFMOTO_PXC);
+    }
+    @Test(expected=IllegalArgumentException.class) public void cfmotoPresetRejectsOddEncodeHeight() {
+        new StreamProfile(1024,515,30,4500000,0,StreamProfile.Scale.FIT,StreamProfile.Codec.H264,80,StreamProfile.Transport.CFMOTO_PXC);
+    }
 }

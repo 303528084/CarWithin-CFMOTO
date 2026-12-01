@@ -13,7 +13,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import javax.crypto.Cipher;
 
-/** PXC Android TCP session for the supported Tailing and Zeeho displays. */
+/** PXC Android TCP session for the supported Tailing, Zeeho and CFMOTO (春风) displays. */
 final class TailingConnection implements AutoCloseable {
     private final P2pController.Route route;
     private final MirrorSession.Listener listener;
@@ -25,7 +25,12 @@ final class TailingConnection implements AutoCloseable {
     private boolean videoPrefixSent;
     private volatile Socket reverseControl;
     private boolean zeeho(){return profile.transport()==StreamProfile.Transport.ZEEHO_TCP;}
-    private String brand(){return zeeho()?"极核":"台铃";}
+    /** CFMOTO 6.2 inch (春风): the same PXC topology as Tailing/Zeeho, but the control channel adds
+     *  SN check (0x103e0) and the media channel reports the native 1024×515 / encode 1024×516. */
+    private boolean cfmoto(){return profile.transport()==StreamProfile.Transport.CFMOTO_PXC;}
+    /** Tailing rejects the non-zero header tag the instrument sometimes sets; Zeeho and CFMOTO keep it. */
+    private boolean instrumentTag(){return zeeho()||cfmoto();}
+    private String brand(){return zeeho()?"极核":cfmoto()?"春风":"台铃";}
     private volatile boolean closed;
     private volatile Socket video;
     private volatile IOException failure;
@@ -49,7 +54,7 @@ final class TailingConnection implements AutoCloseable {
         listener.stats(brand()+" Wi-Fi 已连接 · 正在协商投屏会话");
         try(Socket s=outbound(10930)) {
             s.getOutputStream().write(TailingProtocol.message(0x70000010,new JSONObject().put("phoneType","Android").put("packageName",context.getPackageName()).toString()));
-            TailingProtocol.Message reply=TailingProtocol.read(s.getInputStream(),zeeho());
+            TailingProtocol.Message reply=TailingProtocol.read(s.getInputStream(),instrumentTag());
             if(reply.command()!=0x70000011||!json(reply).optBoolean("status"))throw new IOException("仪表未接受投屏连接请求");
         }
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
@@ -84,7 +89,13 @@ final class TailingConnection implements AutoCloseable {
             while(!closed) {
                 Socket s=track(server.accept());
                 if(!route.remote().equals(s.getInetAddress())){s.close();continue;}
-                s.setTcpNoDelay(true);s.setSoTimeout(10000);
+                s.setTcpNoDelay(true);
+                // 10922 控制通道：春风的数据面全在 10920（每帧一次 114 拉取），握手完成后控制面
+                // 可能长时间静默，iOS 参考实现对首字节不设截止时间，所以春风这里不设读超时。
+                // 不用「超时后 continue」的写法：TailingProtocol.read 是「8 字节头 + payload」两段读，
+                // 超时若落在 payload 中间会丢字节、后续帧必然错位。退出时由 close() 关 socket 解除阻塞。
+                // 10921 媒体通道在 auxiliary() 里本来就是 0；10920 的 5s 节拍在 sendAvc 里设置，均不变。
+                s.setSoTimeout(cfmoto()&&port==10922?0:10000);
                 if(port==10920){if(video!=null){s.close();continue;}video=s;videoArrived.countDown();}
                 else threads.execute(()->handle(s,port));
             }
@@ -95,34 +106,94 @@ final class TailingConnection implements AutoCloseable {
             if(port==10921) { auxiliary(s);return; }
             InputStream in=s.getInputStream();OutputStream out=s.getOutputStream();
             while(!closed) {
-                TailingProtocol.Message m=TailingProtocol.read(in,zeeho());int cmd=m.command();String response=null;boolean reply=true;
+                TailingProtocol.Message m=TailingProtocol.read(in,instrumentTag());int cmd=m.command();String response=null;boolean reply=true;
                 switch(cmd) {
-                    case 0x10000:case 0x20000:case 0x10740:case 0x10040:case 0x70000000:break;
-                    case 0x10690:case 0x10780:case 0x103e0:
+                    case 0x10000:case 0x20000:case 0x70000000:break;
+                    case 0x10740:case 0x10040:
+                        // 春风 standard 变体对这两条只记日志、不回包（iOS 把 0x10040 限定在
+                        // .ns125la，standard 落到 default；0x10040 本身是 clientInfoAck，
+                        // 再回 0x10041 等于「对 ack 再 ack」）。台铃/极核仍回 cmd+1，行为不变。
+                        if(cfmoto()) {
+                            listener.log(brand()+"控制通道未命名命令 0x"+Integer.toHexString(cmd)+"（"+m.payload().length+" 字节）");
+                            reply=false;
+                        }
+                        break;
+                    case 0x10690:
+                        // 链路速度查询：iOS 参考实现对每个变体都回空应答（本机回 0x10691）。
+                        if(!zeeho()&&!cfmoto())throw new IOException("意外的 PXC 能力消息");
+                        break;
+                    case 0x10780:
+                        if(cfmoto()) {
+                            // 春风 standard 变体不处理这条命令（iOS 落到 default 分支），只记日志。
+                            listener.log(brand()+"控制通道未命名命令 0x10780（"+m.payload().length+" 字节）");
+                            reply=false;
+                            break;
+                        }
                         if(!zeeho())throw new IOException("意外的 PXC 能力消息");
                         break;
+                    case 0x103e0: {
+                        // 春风 SN 校验：先回空的 0x103e1，再主动推 0x201c0 结果
+                        // （与 iOS PxcConnection.checkSerialNumber 一致）。
+                        if(!zeeho()&&!cfmoto())throw new IOException("意外的 PXC 能力消息");
+                        if(cfmoto()) {
+                            String serial=jsonOrEmpty(m).optString("sn","");
+                            sendControl(s,0x103e1,null);
+                            sendControl(s,0x201c0,TailingProtocol.serialResult(serial));
+                            reply=false;
+                            listener.log(brand()+" SN 校验已通过："+(serial.isEmpty()?"（空）":serial));
+                        }
+                        break;
+                    }
                     case 0x0:case 0x20591:case 0x70000001:reply=false;break;
-                    case 0x10010:
+                    case 0x10010: {
                         JSONObject info=json(m);
-                        String name=info.optString("HUName");
-                        if(zeeho() ? !route.target().name().equals(name)
-                                || !DeviceCatalog.zeehoCandidate(name) || !info.optBoolean("supportScreenMirroring")
-                                : !"TL-DASH-V2".equals(name))
-                            throw new IOException("仪表身份或投屏能力与所选配置不一致");
-                        String huid=info.optString("HUID");if(huid.isEmpty())throw new IOException("仪表未提供会话身份");
-                        instrumentIdentity=huid;response=phoneInfo(huid);identified.countDown();listener.log(brand()+"能力已核对："+name);break;
-                    case 0x10450:
+                        String name=info.optString("HUName",info.optString("huName",""));
+                        // 春风只要求 HUID 非空，不校验 HUName：iOS 参考实现（PxcConnection.clientInfo）
+                        // 同样只把 HUName 写进日志（取不到时显示 "-"），standard 变体完全不比对。
+                        // HUName 与 Wi-Fi Direct 设备名是否同源未证实，用它卡身份会让 iOS 能连的真车
+                        // 在 Android 上直接断流；会话身份仍由 HUID + RSA 签名保证。
+                        boolean accepted=zeeho()
+                                ? route.target().name().equals(name)&&DeviceCatalog.zeehoCandidate(name)
+                                    &&info.optBoolean("supportScreenMirroring")
+                                : cfmoto() || "TL-DASH-V2".equals(name);
+                        if(!accepted)throw new IOException(brand()+"仪表身份与所选配置不一致："+(name.isEmpty()?"（未报 HUName）":name));
+                        String huid=info.optString("HUID",info.optString("huid",""));
+                        if(huid.isEmpty())throw new IOException("仪表未提供会话身份");
+                        instrumentIdentity=huid;response=phoneInfo(huid);identified.countDown();
+                        // 诊断：春风真车的 HUName 格式尚未实车确认，不匹配时把原值打进日志，
+                        // 方便实车联调时据此收紧 DeviceCatalog.cfmotoCandidate。
+                        if(cfmoto()&&!DeviceCatalog.cfmotoCandidate(name))
+                            listener.log(brand()+"仪表 HUName 不在春风设备目录内："
+                                    +(name.isEmpty()?"（未报 HUName）":name)+"，按 HUID 继续握手");
+                        else listener.log(brand()+"能力已核对："+name);break;
+                    }
+                    case 0x10450: {
+                        // 春风 standard 变体不回应时间同步（iOS 落到 default 分支只记日志）。
+                        if(cfmoto()) {
+                            listener.log(brand()+"控制通道未命名命令 0x10450（"+m.payload().length+" 字节）");
+                            reply=false;
+                            break;
+                        }
                         long time=System.currentTimeMillis();response=new JSONObject().put("time",time).put("currentTime",time+TimeZone.getDefault().getOffset(time)).put("currentTimeZone",TimeZone.getDefault().getID()).toString();break;
+                    }
                     case 0x80000010:reply=false;break;
                     case 0x20021:case 0x20031:reply=false;break; // Responses, never requests.
-                    default:throw new IOException("未支持的 "+brand()+" 协商命令 0x"+Integer.toHexString(cmd));
+                    default:
+                        if(cfmoto()) {
+                            // 春风 standard 变体对未命名命令只记日志、不回包：官方会话里这一段多为
+                            // 0x10430/0x10630/0x104a0 之类的推送，多回一帧反而会打断握手。
+                            listener.log(brand()+"控制通道未命名命令 0x"+Integer.toHexString(cmd)+"（"+m.payload().length+" 字节）");
+                            reply=false;
+                            break;
+                        }
+                        throw new IOException("未支持的 "+brand()+" 协商命令 0x"+Integer.toHexString(cmd));
                 }
                 if(reply)sendControl(s,cmd+1,response);
                 if(cmd==0x20000 && zeeho()) {
                     reverseControl=s;
                     sendControl(s,0x20590,"{\"control\":1}");
                     threads.execute(()->zeehoKeepalive(s));
-                } else if(cmd==0x20000) {
+                } else if(cmd==0x20000 && !cfmoto()) {
                     sendControl(s,0x20490,"{\"status\":0}");
                     sendControl(s,0x20020,display(2));
                     // Full-frame mirroring uses SAME mode while the host's native navigation UI is backgrounded.
@@ -136,6 +207,7 @@ final class TailingConnection implements AutoCloseable {
                         catch(Exception e){fail(e);}
                     });
                 }
+                // CFMOTO：0x20000 只回空的 0x20001，仪表自己继续驱动媒体通道。
             }
         }catch(Exception e){fail(e);}
     }
@@ -163,6 +235,10 @@ final class TailingConnection implements AutoCloseable {
                 .put("enableAccessibility",false).put("enableAOAHid",false).put("mode",mode).toString();
     }
     private static JSONObject json(TailingProtocol.Message m)throws Exception{return new JSONObject(new String(m.payload(),StandardCharsets.UTF_8));}
+    /** 官方 App 的部分 JSON 以 NUL 结尾；解析失败时按空对象处理，避免为可选字段中断会话。 */
+    private static JSONObject jsonOrEmpty(TailingProtocol.Message m){
+        try{return json(m);}catch(Exception e){return new JSONObject();}
+    }
     private String phoneInfo(String huid)throws Exception {
         Cipher rsa=Cipher.getInstance("RSA/ECB/PKCS1Padding");rsa.init(Cipher.ENCRYPT_MODE,keys.getPrivate());
         byte[] identity=huid.getBytes(StandardCharsets.UTF_8);if(identity.length>117)throw new IOException("仪表身份长度异常");
@@ -170,8 +246,13 @@ final class TailingConnection implements AutoCloseable {
         JSONObject j=new JSONObject().put("pxcVersion","1.0.2").put("phoneUUID",phoneId).put("phoneBrand",Build.BRAND).put("phoneModel",Build.MODEL)
             .put("phoneOsVersion",Integer.toString(Build.VERSION.SDK_INT)).put("phoneOs","Android").put("package",context.getPackageName())
             .put("versionCode",BuildConfig.VERSION_CODE).put("token",0).put("pubkey",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
-            .put("encryptedHUID",Base64.encodeToString(signedIdentity,Base64.NO_WRAP)).put("bluetoothName","").put("supportH264IFrame",zeeho());
-        if(zeeho())j.put("supportFunctionEx",1073741952);else j.put("supportFunction",128);
+            .put("encryptedHUID",Base64.encodeToString(signedIdentity,Base64.NO_WRAP)).put("bluetoothName","")
+            .put("supportH264IFrame",zeeho()||cfmoto());
+        if(zeeho())j.put("supportFunctionEx",1073741952);
+        else if(cfmoto()) {
+            // 春风 standard 变体：supportFunction=0、带 appVersionFingerPrint，不带 supportFunctionEx。
+            j.put("supportFunction",0).put("appVersionFingerPrint","carwithin");
+        } else j.put("supportFunction",128);
         return j.toString();
     }
     private void auxiliary(Socket s)throws Exception {
@@ -182,6 +263,25 @@ final class TailingConnection implements AutoCloseable {
             int command=request.command(),token=request.token();byte[] payload=request.payload();
             switch(command) {
                 case 16:
+                    if(cfmoto()) {
+                        // 春风：不比对台铃/极核写死的尺寸，也不做身份回显校验（iOS 参考实现同样不做）；
+                        // 仪表报原生 1024×515，回应带上本机实际编码的 1024×516。载荷长度也不写死，
+                        // 官方 App 会发 4 字节的短配置。
+                        TailingProtocol.Capture capture=TailingProtocol.capture(payload);
+                        if(!identified.await(5,TimeUnit.SECONDS))throw new IOException("媒体配置早于有效仪表身份");
+                        int requestedWidth=TailingProtocol.evenWidth(capture.width());
+                        int requestedHeight=TailingProtocol.evenHeight(capture.height());
+                        if(requestedWidth!=profile.width()||requestedHeight!=profile.height())
+                            listener.log(brand()+"仪表要求 "+capture.width()+"×"+capture.height()
+                                    +"（编码 "+requestedWidth+"×"+requestedHeight+"），本机固定编码 "
+                                    +profile.width()+"×"+profile.height());
+                        byte[] response=TailingProtocol.captureReply(capture,profile.width(),profile.height());
+                        out.write(TailingProtocol.auxiliary(17,token,response));out.flush();configured=true;
+                        listener.log(brand()+"媒体配置已回应：原生 "+capture.width()+"×"+capture.height()
+                                +"，编码字段 "+capture.encoder()+"，尺寸 "+profile.width()+"×"+profile.height()
+                                +"，帧率参考 "+(capture.fps()<=0?profile.fps():capture.fps()));
+                        break;
+                    }
                     if(payload.length<32)throw new IOException("台铃媒体配置过短");
                     int dimensions=ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).getInt();
                     int expected=zeeho()?(488<<16|1024):(272<<16|480);
@@ -197,18 +297,37 @@ final class TailingConnection implements AutoCloseable {
                 case 112:
                     if(!configured)throw new IOException("仪表在媒体配置前请求启动");
                     out.write(TailingProtocol.auxiliary(113,token,null));out.flush();mediaStarted.countDown();
-                    listener.log("台铃媒体启动请求0x70已回应0x71");break;
+                    listener.log(brand()+"媒体启动请求0x70已回应0x71");break;
                 case 64:
                     out.write(TailingProtocol.auxiliary(65,token,null));out.flush();break;
                 case 48:
-                    out.write(TailingProtocol.auxiliary(49,token,ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(5002).putInt(1).array()));out.flush();break;
+                    // 春风要求的版本字段是 3 / 1（iOS getVersion 回应），台铃/极核沿用 5002 / 1。
+                    out.write(TailingProtocol.auxiliary(49,token,ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(cfmoto()?3:5002).putInt(1).array()));out.flush();break;
                 case 96:
                     // Only the captured single-frame pull mode is implemented; no movie credits.
-                    out.write(TailingProtocol.auxiliary(97,token,"{\"supportFunction\":0}".getBytes(StandardCharsets.UTF_8)));out.flush();break;
+                    out.write(TailingProtocol.auxiliary(97,token,(cfmoto()?"{\"state\":0}":"{\"supportFunction\":0}").getBytes(StandardCharsets.UTF_8)));out.flush();break;
                 case 32:break; // Do not execute screen touch commands.
-                default:
+                case 114:
+                    // 目前最大的未验证假设：仪表每帧的 114 拉取请求走 10920 还是 10921，没有实车确认。
+                    // 本机只在 10920（video socket）消费 114；若它其实出现在 10921，这里的告警就是
+                    // 「投屏不出图」的第一现场 —— 否则只会被当成一条不起眼的「未命名命令 0x72」丢掉，
+                    // 然后 sendAvc 那头等不到请求、5 秒超时、整场投屏挂掉，排查时根本联想不到这里。
+                    // 不在 10921 上真的响应 114：那需要跨 socket 协调帧拉取握手，属重构，实车确认前不做。
+                    if(cfmoto()) {
+                        listener.log("【春风告警】114 逐帧拉取请求出现在 10921 媒体通道（"+payload.length
+                                +" 字节）：本机只在 10920 消费该请求，本次投屏将无法出图。"
+                                +"请把本段日志反馈给开发者，用于修正端口假设。");
+                        break;
+                    }
                     out.write(TailingProtocol.auxiliary(32514,token,null));out.flush();
-                    listener.log("台铃配套通道暂不支持0x"+Integer.toHexString(command));break;
+                    listener.log(brand()+"配套通道暂不支持0x"+Integer.toHexString(command));break;
+                default:
+                    if(cfmoto()) {
+                        listener.log(brand()+"媒体通道未命名命令 0x"+Integer.toHexString(command)+"（"+payload.length+" 字节）");
+                        break;
+                    }
+                    out.write(TailingProtocol.auxiliary(32514,token,null));out.flush();
+                    listener.log(brand()+"配套通道暂不支持0x"+Integer.toHexString(command));break;
             }
         }
     }
@@ -222,11 +341,23 @@ final class TailingConnection implements AutoCloseable {
     void sendAvc(byte[] annexB)throws IOException {
         check();
         Socket s=video;
-        if(s==null)throw new IOException("极核视频通道未连接");
+        if(s==null)throw new IOException(brand()+"视频通道未连接");
         s.setSoTimeout(5000);
+        OutputStream out=s.getOutputStream();
+        if(cfmoto()) {
+            // 春风：仪表每拉一帧就在 10920 发一次 114 请求，回应 = LE uint32 长度 + AnnexB，
+            // 没有极核那 8 字节前置。帧率由仪表的拉取节奏决定。
+            // 读超时分两段、各自重新计时：等首字节 5s，首字节到后再给 5s 读完帧头/载荷。
+            // 不用「首字节后设 0」：那会让中段停流变成无声挂死（无日志、无报错），
+            // 而首字节已消费后放弃这一帧只会丢字节、让后续永久错位，所以中段停流必须结束会话。
+            TailingProtocol.Auxiliary request=TailingProtocol.readAuxiliary(s.getInputStream(),s::setSoTimeout,5000,5000);
+            if(!TailingProtocol.frameRequest(request))throw new IOException("春风逐帧请求格式不匹配（命令 "+request.command()+"）");
+            out.write(TailingProtocol.h264Frame(annexB));
+            out.flush();
+            return;
+        }
         if(!TailingProtocol.feedback(TailingProtocol.exact(s.getInputStream(),8)))
             throw new IOException("极核逐帧请求格式不匹配");
-        OutputStream out=s.getOutputStream();
         if(!videoPrefixSent){out.write(new byte[8]);videoPrefixSent=true;}
         out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(annexB.length).array());
         out.write(annexB);
