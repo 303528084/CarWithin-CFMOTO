@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  诊断日志的可分享路径。
+  diag      → /sdcard/Android/data/<包名>/files/diag/（正常情况，adb 可直接 pull）
+  diag_internal → /data/data/<包名>/files/diag/（外部存储不可用时的兜底目录）
+  只暴露 diag 子目录，不暴露整个 files 目录。
+-->
+<paths>
+    <external-files-path name="diag" path="diag/" />
+    <files-path name="diag_internal" path="diag/" />
+</paths>

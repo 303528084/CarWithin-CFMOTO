@@ -60,6 +60,9 @@ class ProjectionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // 现场取证：进程一起来就把日志目录/文件准备好，握手阶段的日志也能落盘。
+        // 用户是带着手机去车边调试的，现场没有电脑，退出即丢的 UI 日志等于没有。
+        DiagLog.init(this)
 
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
         mutableState.update {
@@ -134,7 +137,7 @@ class ProjectionService : Service() {
         source = session
         autoOutput = withInstrument
         session.attach(previewSurface)
-        mutableState.update { it.copy(carLifeRunning = true, source = "等待 Car+ 的本机 CarLife 连接") }
+        mutableState.update { it.copy(carLifeRunning = true, source = "等待本机 CarLife 连接（Car+ / CarWith 均可）") }
         receiver.execute { session.link.connect(45_000) }
         if (autoOutput) prepareInstrument(canReconnect)
         main.postDelayed({
@@ -144,7 +147,7 @@ class ProjectionService : Service() {
         }, 50_000)
         main.postDelayed({
             if (source === session && !session.hasPicture) {
-                finishSource(session, "等待 CarLife 首帧超时，请检查 Car+ 版本和车联界面")
+                finishSource(session, "等待 CarLife 首帧超时，请检查车联组件版本和车联界面")
             }
         }, 75_000)
     }
@@ -272,6 +275,9 @@ class ProjectionService : Service() {
     internal fun record(message: String) {
         if (message.isBlank()) return
         android.util.Log.i("CarWithin", message)
+        // 同一份文案再进文件日志：协议栈经 CarLifeLink 的 sink 也走这条路，
+        // 所以握手/断流的细节会自动落盘，UI 侧的 30 行缓冲只负责「当场看」。
+        DiagLog.log("CARWITH", message)
         mutableState.update { it.copy(logs = (listOf(message) + it.logs).take(30)) }
     }
 
@@ -315,12 +321,34 @@ class ProjectionService : Service() {
 
     private inner class CarLifeSession(fps: Int) : CarLifeLink.Callback, H264Decoder.Listener {
         val link = CarLifeLink(this, InstrumentOutput.WIDTH, InstrumentOutput.HEIGHT, fps)
+        /** 协议栈日志节流：逐帧日志不节流会瞬间刷爆 30 行日志区。 */
+        private val logFilter = CarLifeLogFilter()
+        /** 交给 CarLifeLink 的静态日志出口；留引用是为了关闭时只清掉自己这一个。 */
+        private val linkSink = java.util.function.Consumer<String> { message ->
+            if (logFilter.accept(message)) record(message)
+        }
+        /**
+         * 每秒一条视频心跳，直接进文件日志（不进 UI，避免挤掉 30 行的日志区）。
+         *
+         * 为什么不能只靠 [report]：`report()` 由 `onVideoFrame` 触发，零帧时一次都不会执行，
+         * 而「零帧」正是现场最需要区分的情况。有心跳才能事后判断：
+         * 接收帧一直 0 → 握手/端口/加密没通；有帧但预览渲染不涨 → 解码器没建起来；
+         * 都正常但仪表黑屏 → 问题在投屏侧而不是 CarLife 侧。
+         */
+        private val heartbeat = object : Runnable {
+            override fun run() {
+                if (closed) return
+                DiagLog.log("VIDEO", videoHeartbeat())
+                main.postDelayed(this, 1000)
+            }
+        }
         private val surfaceDecoder = SurfaceAvcDecoder(main)
         private var instrumentDecoder: H264Decoder? = null
         private var instrumentWaitingForKey = false
         private var sps: ByteArray? = null
         private var pps: ByteArray? = null
-        private var received = 0L
+        /** 心跳线程也会读它，标 @Volatile 只为避免读到撕裂的长整型（不影响协议）。 */
+        @Volatile private var received = 0L
         private var lastReceived = 0L
         private var lastRendered = 0L
         private var lastRequested = 0L
@@ -331,6 +359,14 @@ class ProjectionService : Service() {
         private var closed = false
         @Volatile var hasPicture = false
             private set
+
+        init {
+            // CarLifeLink.setSink 是静态出口：接上之后协议栈里的 d(...) 才会进入日志区
+            // （在此之前 SINK 为 null，24 处诊断日志全部被丢弃，出问题时日志区一片空白）。
+            // 重连时后建的会话直接覆盖，属于允许行为；关闭时各自只清自己的引用。
+            CarLifeLink.setSink(linkSink)
+            main.postDelayed(heartbeat, 1000)
+        }
 
         override fun onState(message: String) = dispatch {
             mutableState.update { it.copy(source = message) }
@@ -353,12 +389,15 @@ class ProjectionService : Service() {
         override fun onVideoFrame(data: ByteArray, timestampSec: Long) {
             if (closed) return
             try {
-                val bytes = Avc.annexB(data)
+                var bytes = Avc.annexB(data)
                 lastPts = maxOf(lastPts + 1, SystemClock.elapsedRealtimeNanos() / 1000)
                 received++
                 val key = Avc.hasNal(bytes, 5)
                 sps = Avc.parameterSet(bytes, 7) ?: sps
                 pps = Avc.parameterSet(bytes, 8) ?: pps
+                // CarLife 2.0 的 IDR 不一定自带 SPS/PPS（小米 CarWith 的百度组件就有此现象），
+                // 送解码器前用缓存补齐；带齐参数集的帧原样通过，OPPO 已验证路径不受影响。
+                bytes = Avc.withParameterSets(bytes, sps, pps)
                 if (key && sps != null && pps != null && !hasPicture) {
                     hasPicture = true
                     dispatch { record("CarLife 已接收首个完整关键帧") }
@@ -404,9 +443,9 @@ class ProjectionService : Service() {
             var frame = bytes
             if (instrumentWaitingForKey) {
                 if (!key) return
-                val serial = sps ?: return
-                val picture = pps ?: return
-                frame = Avc.join(Avc.join(serial, picture), bytes)
+                // 用缓存补参数集（不重复前置），补齐后 H264Decoder 才能建解码器。
+                frame = Avc.withParameterSets(bytes, sps, pps)
+                if (!Avc.hasNal(frame, 7) || !Avc.hasNal(frame, 8)) return
                 instrumentWaitingForKey = false
             }
             decoder.feed(frame, 0, frame.size, lastPts, width, height)
@@ -445,10 +484,32 @@ class ProjectionService : Service() {
             main.post { if (source === this) block() }
         }
 
+        /**
+         * 视频心跳的一行文案。
+         *
+         * `received` 是**帧**计数（不是字节），这里照样打「接收帧」，看数字涨不涨就够判断了。
+         * 「已推流」= 仪表解码器存在且投屏会话在跑；「需关键帧」= 预览解码器丢了参数集在等 IDR。
+         */
+        private fun videoHeartbeat(): String {
+            val rendered = surfaceDecoder.framesRendered
+            val actualWidth = surfaceDecoder.width.takeIf { it > 0 } ?: width
+            val actualHeight = surfaceDecoder.height.takeIf { it > 0 } ?: height
+            return "接收帧=" + received +
+                " 预览渲染=" + rendered +
+                " 解码丢弃=" + surfaceDecoder.dropped +
+                " 画布=" + actualWidth + "x" + actualHeight +
+                " 首帧=" + hasPicture +
+                " 已推流=" + (output != null && instrumentDecoder != null) +
+                " 需关键帧=" + surfaceDecoder.needsKeyFrame
+        }
+
         @Synchronized
         fun close() {
             closed = true
+            main.removeCallbacks(heartbeat)
+            // 先 stop 让协议栈的收尾日志（「会话结束：原因」）落进日志区，再摘掉出口避免串台。
             link.stop()
+            CarLifeLink.clearSink(linkSink)
             surfaceDecoder.closeCodec()
             instrumentDecoder?.release()
             instrumentDecoder = null

@@ -2,6 +2,7 @@ package com.example.carwithin
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -17,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -119,6 +121,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // 进程最早的位置初始化日志落盘；幂等，服务里再调一次也没关系。
+        // 用户在摩托车旁边调试时没有电脑，只有这份文件能把问题带回来。
+        DiagLog.init(this)
         bound = bindService(Intent(this, ProjectionService::class.java), connection, Context.BIND_AUTO_CREATE)
         setContent { CarWithinTheme { Interface() } }
     }
@@ -366,6 +371,18 @@ class MainActivity : ComponentActivity() {
                                     Setting(Icons.AutoMirrored.Outlined.ArrowForward, Blue, "仅连接 CarLife", enabled = !state.carLifeRunning && service != null) {
                                         service?.startCarLife()
                                     }
+                                    Rule()
+                                    // 进入本页时重新扫目录：文件在实时增长，记住旧列表会显示过期的大小。
+                                    val diagFiles = remember { DiagLog.allFiles() }
+                                    val diagCurrent = DiagLog.currentFile() ?: diagFiles.lastOrNull()
+                                    Setting(Icons.Outlined.Share, Indigo, "导出诊断日志",
+                                        diagSummary(diagFiles), enabled = diagCurrent != null) {
+                                        diagCurrent?.let { shareDiagLog(it) }
+                                    }
+                                    Rule()
+                                    Setting(Icons.Outlined.Info, Indigo, "日志文件位置") {
+                                        result = UpdateResult("日志文件位置", diagLocation())
+                                    }
                                 }
                                 Group("连接日志") {
                                     if (state.logs.isEmpty()) Text("暂无日志", Modifier.padding(16.dp))
@@ -451,7 +468,8 @@ class MainActivity : ComponentActivity() {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text("本机 CarLife", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text("OPPO Car+", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        val hostLabel = remember { carLifeHostLabel() }
+                        Text(hostLabel, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (state.carLifeRunning) TextButton(onClick = fullScreen) { Text("全屏") }
@@ -547,6 +565,58 @@ class MainActivity : ComponentActivity() {
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 
+    /** 「N 个文件 · X KB」副标题：现场同事一眼能看出日志到底有没有写出来。 */
+    private fun diagSummary(files: List<java.io.File>): String {
+        val bytes = files.sumOf { it.length() }
+        val size = if (bytes < 1024L) "$bytes B"
+        else String.format(java.util.Locale.ROOT, "%.1f KB", bytes / 1024.0)
+        return files.size.toString() + " 个文件 · " + size
+    }
+
+    /** 「日志文件位置」对话框正文：目录绝对路径 + 可直接复制的 adb 命令。 */
+    private fun diagLocation(): String {
+        val dir = DiagLog.directoryPath()
+            ?: return "诊断日志尚未初始化。请先启动一次 App（或一次 CarLife 会话）后再查看。"
+        val name = DiagLog.currentFile()?.name ?: "（当前进程还没有日志文件）"
+        return buildString {
+            append("日志目录：\n").append(dir).append("\n\n")
+            append("本次文件：").append(name).append('\n')
+            append("队列丢弃：").append(DiagLog.droppedLines()).append(" 行\n\n")
+            append("插上 USB 后在电脑执行：\n")
+            append("adb pull ").append(dir).append('/')
+        }
+    }
+
+    /**
+     * 分享当前日志文件（现场唯一能把日志带走的途径，用户手上没有电脑）。
+     *
+     * 走 FileProvider：日志在 App 私有外部目录里，直接给 `file://` 会被 FileUriExposedException
+     * 拒绝，改公共目录又要存储权限——都不如把单个文件只读借给分享目标。
+     */
+    private fun shareDiagLog(file: java.io.File) {
+        // 写盘是异步的，导出前强制刷一次，避免分享出去的是半截文件。
+        DiagLog.flushNow()
+        val uri = runCatching { FileProvider.getUriForFile(this, "$packageName.fileprovider", file) }
+            .getOrElse { failure ->
+                toast("日志文件不可分享：" + (failure.message ?: "未知原因"))
+                return
+            }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.name)
+            // 部分系统只从 ClipData 继承读权限，两处都设最稳妥。
+            clipData = ClipData.newRawUri(file.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(Intent.createChooser(send, "导出诊断日志")) }
+            .onFailure { toast("没有可用的分享应用") }
+    }
+
+    private fun toast(message: String) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
     private fun open(url: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
             .onFailure { android.widget.Toast.makeText(this, "找不到可打开此链接的应用", android.widget.Toast.LENGTH_SHORT).show() }
@@ -572,17 +642,90 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    /**
+     * 拉起本机 CarLife 宿主：按 [CarLifeHosts.candidates] 顺序探测，第一个能起来的就停。
+     *
+     * 每个候选的流程是「先试 action + 明确组件（如果声明了 action）→ 再试明确组件 →
+     * 最后退回 getLaunchIntentForPackage」，每一步都写进诊断日志（包是否可见 / 用哪个入口 /
+     * launch intent 是否存在 / startActivity 是否成功及其异常类型），全失败时给可操作提示。
+     * OPPO Car+ 仍是第一优先级，原有行为不变。
+     *
+     * 为什么不能只靠 launch intent：小米机型上的 `com.baidu.carlife.xiaomi` 把入口 Activity 的
+     * intent-filter action 写成了 `android.intent.action.fake.SEND`，`getLaunchIntentForPackage`
+     * 必然返回 null，只有 ComponentName 直启才能拉起（2026-12-01 实机验证）。
+     *
+     * 为什么要带 action：小米 CarWith（`com.miui.carlink`）没有 launcher 入口，只导出设置页
+     * `UCarScreenSettingsActivity`；带 `miui.intent.action.UCAR_APP_SETTINGS` 才能落在一级设置页，
+     * 用户才能从那里进入「CarLife 连接 → 无线连接」。直接把百度 `CarlifeActivity` 拉起来
+     * 只会停在欢迎页，虚拟屏/投屏 Surface 不会创建，握手过了也拿不到画面。
+     */
     private fun openCarPlus(activity: Activity, service: ProjectionService) {
-        val carPlus = "com.oplus.ocar"
-        val direct = Intent().setComponent(ComponentName(carPlus, "$carPlus.CarlifeActivity"))
-        if (runCatching { activity.startActivity(direct) }.isSuccess) return
-        val menu = packageManager.getLaunchIntentForPackage(carPlus)
-        if (menu != null && runCatching { activity.startActivity(menu) }.isSuccess) {
-            service.record("已打开 Car+，请进入 CarLife 连接界面")
-        } else {
-            service.record("无法直接打开 Car+，请从系统车联界面手动进入 CarLife")
+        // 现场只能靠文件日志复盘，而「拉起宿主」是失败率最高的一步：失败/异常额外打一条 HOST 行，
+        // 事后 grep HOST 就能看出卡在哪个候选上（成功路径已由 record 写进文件，不重复打）。
+        fun hostFailure(message: String) {
+            service.record(message)
+            DiagLog.log("HOST", message)
         }
+        val present = ArrayList<CarLifeHost>()
+        for (host in CarLifeHosts.candidates) {
+            val visible = runCatching { packageManager.getPackageInfo(host.pkg, 0) }.isSuccess
+            if (!visible) {
+                hostFailure("CarLife 宿主：${host.pkg} 未安装或不可见（Android 11+ 需 <queries> 声明）")
+                continue
+            }
+            present += host
+            val component = host.activity
+            if (component != null && host.action != null) {
+                val intent = Intent(host.action).setComponent(ComponentName(host.pkg, component))
+                val actionAttempt = runCatching { activity.startActivity(intent) }
+                actionAttempt.exceptionOrNull()?.let { e ->
+                    hostFailure("CarLife 宿主：${CarLifeHosts.describe(host)} action + 组件启动失败：" +
+                        "${e.javaClass.simpleName}: ${e.message}")
+                }
+                service.record("CarLife 宿主：${CarLifeHosts.describe(host)} action + 组件 → " +
+                    if (actionAttempt.isSuccess) "成功" else "失败")
+                if (actionAttempt.isSuccess) {
+                    service.record("已打开 ${host.label}，请在设置页进入「CarLife 连接 → 无线连接」")
+                    return
+                }
+            }
+            if (component != null) {
+                val direct = runCatching {
+                    activity.startActivity(Intent().setComponent(ComponentName(host.pkg, component)))
+                }
+                direct.exceptionOrNull()?.let { e ->
+                    hostFailure("CarLife 宿主：${CarLifeHosts.describe(host)} 直接组件启动失败：" +
+                        "${e.javaClass.simpleName}: ${e.message}")
+                }
+                service.record("CarLife 宿主：${CarLifeHosts.describe(host)} 直接组件 → " +
+                    if (direct.isSuccess) "成功" else "失败")
+                if (direct.isSuccess) {
+                    service.record("已打开 ${host.label}（直接组件 $component），请在其界面等待连接")
+                    return
+                }
+            } else {
+                service.record("CarLife 宿主：${CarLifeHosts.describe(host)} 无入口组件声明，改用 launch intent")
+            }
+            val launch = runCatching { packageManager.getLaunchIntentForPackage(host.pkg) }.getOrNull()
+            if (launch == null) {
+                hostFailure("CarLife 宿主：${host.label} 取不到 launch intent（包不可见、被禁用或没有启动入口）")
+                continue
+            }
+            val opened = runCatching { activity.startActivity(launch) }.isSuccess
+            if (opened) service.record("CarLife 宿主：${host.label} launch intent → 成功")
+            else hostFailure("CarLife 宿主：${host.label} launch intent → 失败")
+            if (opened) {
+                service.record("已打开 ${host.label}，请在其中进入 CarLife 连接界面")
+                return
+            }
+        }
+        hostFailure(CarLifeHosts.failureHint(present))
     }
+
+    /** 首页副标题显示当前探测到的本机 CarLife 宿主；找不到时给出中性文案。 */
+    private fun carLifeHostLabel(): String = CarLifeHosts.candidates
+        .firstOrNull { runCatching { packageManager.getPackageInfo(it.pkg, 0) }.isSuccess }
+        ?.label ?: "未找到车联组件"
 }
 
 
