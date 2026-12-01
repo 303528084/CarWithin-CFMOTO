@@ -30,6 +30,17 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public static StreamProfile tailing43(){return new StreamProfile(480,272,20,1500000,0,Scale.FIT,Codec.JPEG,80,Transport.TAILING_TCP);}
     public static StreamProfile zeeho62(){return new StreamProfile(1024,480,25,2500000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
     public String label(){return transport==Transport.ZEEHO_TCP?"极核 6.2 寸 H.264 / TCP":transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
+    /**
+     * 复制一份只改铺满方式的 profile。
+     *
+     * <p>record 是不可变的，所以「拉伸铺满」这类开关只能换副本，不能改原对象——否则会污染
+     * {@link #defaults()} 这些静态预设（它们被单测和编解码当成基准）。
+     * 参数完全相同时返回 {@code this}，调用方可以用引用比较判断「是否真的换了铺满方式」。
+     */
+    public StreamProfile withScale(Scale next) {
+        if (next == scale) return this;
+        return new StreamProfile(width,height,fps,bitrate,rotation,next,codec,jpegQuality,transport);
+    }
     public String encode(){return width+","+height+","+fps+","+bitrate+","+rotation+","+scale.ordinal()+","+codec.ordinal()+","+jpegQuality+","+transport.ordinal();}
     public static StreamProfile decode(String text) {
         String[] v=text.split(",");

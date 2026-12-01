@@ -7,7 +7,21 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 
-internal enum class InstrumentModel(val title: String, val profile: StreamProfile) {
+internal enum class InstrumentModel(
+    val title: String,
+    val profile: StreamProfile,
+    /**
+     * 向 CarLife 请求的接收画布。
+     *
+     * 为什么必须跟 [profile] 的尺寸对齐：`StreamProfile.rect()` 的 FIT 按
+     * `min(输出宽/画布宽, 输出高/画布高)` 等比缩放，两者比例不一致就只剩留边或裁剪。
+     * 例如仪表原生 1024×516（比例 1.985）遇到 CarLife 默认画布 848×480（1.767）时，
+     * 只能缩到 912×516，左右各留 56px 黑边。需要满屏的车型在这里给出与 [profile]
+     * 同尺寸的画布；不需要的沿用默认 848×480，行为不变。
+     */
+    val canvasWidth: Int = InstrumentOutput.WIDTH,
+    val canvasHeight: Int = InstrumentOutput.HEIGHT,
+) {
     NINEBOT_FIVE("九号 5 寸", StreamProfile.defaults()),
     NINEBOT_SEVEN("九号 7 寸（实验）", StreamProfile.sevenInch()),
     TAILING("台铃 4.3 寸", StreamProfile.tailing43()),

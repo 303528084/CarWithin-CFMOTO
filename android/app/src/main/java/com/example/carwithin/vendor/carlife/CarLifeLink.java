@@ -553,6 +553,14 @@ public final class CarLifeLink {
                 canvasFps = f;
                 state("画布 " + w + "x" + h + " @" + f + "fps");
                 d("VIDEO_INIT_DONE " + w + "x" + h + "@" + f);
+                // 现场最关键的一条：画布比例与仪表输出比例不一致时，FIT 必然留黑边或裁边。
+                // 这里只拿「我们请求的尺寸」比对，不关心是哪个车型（车型知识留在调用方）。
+                if (w == reqWidth && h == reqHeight) {
+                    d("CarLife 画布 " + w + "×" + h + " 与请求一致，等比铺满无黑边");
+                } else {
+                    d("CarLife 只接受 " + w + "×" + h + "（请求 " + reqWidth + "×" + reqHeight
+                            + " 被拒），将回退等比留边");
+                }
                 callback.onVideoInit(w, h, f);
                 if (!videoStarted && mdEncryptReady) {
                     videoStarted = true;

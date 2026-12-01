@@ -28,6 +28,12 @@ import java.net.NetworkInterface
 import java.util.Collections
 import java.util.concurrent.Executors
 
+/** 画面铺满方式：直接映射到 [StreamProfile.Scale]，`FramePacing` 依赖的语义保持不变。 */
+internal enum class FillMode(val title: String, val scale: StreamProfile.Scale, val hint: String) {
+    FIT("等比留边", StreamProfile.Scale.FIT, "等比留边：画布与仪表比例不一致时左右会留黑边。"),
+    STRETCH("拉伸铺满", StreamProfile.Scale.STRETCH, "拉伸铺满：横向多拉约 12%，无黑边但比例略有变形。"),
+}
+
 internal data class ProjectionState(
     val source: String = "CarLife 未连接",
     val connection: String = "仪表未连接",
@@ -42,6 +48,7 @@ internal data class ProjectionState(
     val testPattern: Boolean = false,
     val fps: Int = 20,
     val model: InstrumentModel = InstrumentModel.NINEBOT_FIVE,
+    val fillMode: FillMode = FillMode.FIT,
     val logs: List<String> = emptyList(),
 )
 
@@ -72,9 +79,17 @@ class ProjectionService : Service() {
         DiagLog.init(this)
 
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
+        val savedFill = FillMode.entries.find { it.name == settings.getString("fill_mode", null) } ?: FillMode.FIT
         mutableState.update {
-            it.copy(fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
-                model = savedModel ?: it.model)
+            val model = savedModel ?: it.model
+            it.copy(
+                fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
+                model = model,
+                // 画布尺寸跟着车型走：UI 上的预览框比例在连上之前就要对。
+                width = model.canvasWidth,
+                height = model.canvasHeight,
+                fillMode = savedFill,
+            )
         }
         p2p = P2pController(this, object : P2pController.Listener {
             override fun log(message: String) = record(message)
@@ -117,8 +132,22 @@ class ProjectionService : Service() {
 
     internal fun selectModel(model: InstrumentModel) {
         if (state.value.connecting || route != null) return
-        mutableState.update { it.copy(model = model) }
+        mutableState.update {
+            it.copy(model = model, width = model.canvasWidth, height = model.canvasHeight)
+        }
         settings.edit().putString("model", model.name).apply()
+    }
+
+    /**
+     * 切换「画面铺满」方式。
+     *
+     * 投屏中不允许改：profile 在 [startOutput] 里就被会话捕获了，中途换 scale 只会让 UI 与实际
+     * 输出不一致；等用户停掉投屏再改，语义最清楚。
+     */
+    internal fun selectFillMode(mode: FillMode) {
+        if (output != null) return
+        mutableState.update { it.copy(fillMode = mode) }
+        settings.edit().putString("fill_mode", mode.name).apply()
     }
 
     internal fun connect(device: WifiP2pDevice) {
@@ -224,11 +253,14 @@ class ProjectionService : Service() {
         if (source != null) return
         if (state.value.testPattern) stopOutput()
         keepRunning()
-        val session = CarLifeSession(state.value.fps)
+        // 画布按当前车型请求：与仪表输出同尺寸时 FIT 的 ratio 恰好为 1，铺满且不变形。
+        val model = state.value.model
+        val session = CarLifeSession(state.value.fps, model.canvasWidth, model.canvasHeight)
         source = session
         autoOutput = withInstrument
         session.attach(previewSurface)
         mutableState.update { it.copy(carLifeRunning = true, source = "等待本机 CarLife 连接（Car+ / CarWith 均可）") }
+        record("向 CarLife 请求画布 " + model.canvasWidth + "×" + model.canvasHeight + "（" + model.title + "）")
         receiver.execute { session.link.connect(45_000) }
         if (autoOutput) prepareInstrument(canReconnect)
         main.postDelayed({
@@ -291,10 +323,13 @@ class ProjectionService : Service() {
         lateinit var session: InstrumentOutput
         val settings = state.value
         val model = settings.model
-        val profile = if (model == InstrumentModel.NINEBOT_FIVE) {
+        val base = if (model == InstrumentModel.NINEBOT_FIVE) {
             StreamProfile(model.profile.width(), model.profile.height(), settings.fps,
                 model.profile.bitrate(), 0, StreamProfile.Scale.FIT)
         } else model.profile
+        // 「画面铺满」开关只换 scale 的副本，绝不动 StreamProfile 的静态预设；FIT 时原样返回。
+        val profile = base.withScale(settings.fillMode.scale)
+        if (profile !== base) record("画面铺满方式：" + settings.fillMode.title + "（" + profile.width() + "×" + profile.height() + "）")
         var failed: String? = null
         session = InstrumentOutput(
             this, target, profile, if (testPattern) null else preview,
@@ -410,8 +445,13 @@ class ProjectionService : Service() {
         super.onDestroy()
     }
 
-    private inner class CarLifeSession(fps: Int) : CarLifeLink.Callback, H264Decoder.Listener {
-        val link = CarLifeLink(this, InstrumentOutput.WIDTH, InstrumentOutput.HEIGHT, fps)
+    private inner class CarLifeSession(
+        fps: Int,
+        canvasWidth: Int,
+        canvasHeight: Int,
+    ) : CarLifeLink.Callback, H264Decoder.Listener {
+        /** 请求画布 = 当前车型的输出尺寸；CarLife 接受后 canvasWidth/Height 会再被 onVideoInit 覆盖。 */
+        val link = CarLifeLink(this, canvasWidth, canvasHeight, fps)
         /** 协议栈日志节流：逐帧日志不节流会瞬间刷爆 30 行日志区。 */
         private val logFilter = CarLifeLogFilter()
         /** 交给 CarLifeLink 的静态日志出口；留引用是为了关闭时只清掉自己这一个。 */
@@ -443,8 +483,9 @@ class ProjectionService : Service() {
         private var lastReceived = 0L
         private var lastRendered = 0L
         private var lastRequested = 0L
-        private var width = InstrumentOutput.WIDTH
-        private var height = InstrumentOutput.HEIGHT
+        // 初值取请求画布（不是写死的 848×480），否则第一帧到手前的心跳会报错尺寸。
+        private var width = canvasWidth
+        private var height = canvasHeight
         private var lastPts = 0L
         private var lastReport = 0L
         private var closed = false

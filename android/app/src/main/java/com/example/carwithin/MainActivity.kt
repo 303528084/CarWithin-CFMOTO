@@ -567,6 +567,7 @@ class MainActivity : ComponentActivity() {
         scanning: Boolean,
     ) {
         var showModels by remember { mutableStateOf(false) }
+        var showFill by remember { mutableStateOf(false) }
         val gateway = remember { gatewayIp() }
         Group("输出设置") {
             Box {
@@ -577,6 +578,20 @@ class MainActivity : ComponentActivity() {
                         DropdownMenuItem(text = { Text(model.title) }, onClick = {
                             service.selectModel(model)
                             showModels = false
+                        })
+                    }
+                }
+            }
+            Rule()
+            // 兜底开关：画布与仪表比例一时对不齐时，可以放弃等比改用拉伸铺满。
+            Box {
+                Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed), Indigo, "画面铺满",
+                    state.fillMode.title, enabled = !state.outputRunning) { showFill = true }
+                DropdownMenu(showFill, { showFill = false }) {
+                    FillMode.entries.forEach { mode ->
+                        DropdownMenuItem(text = { Text(mode.title) }, onClick = {
+                            service.selectFillMode(mode)
+                            showFill = false
                         })
                     }
                 }
@@ -620,6 +635,8 @@ class MainActivity : ComponentActivity() {
                 Setting(ImageVector.vectorResource(R.drawable.ic_test_grid), Orange, "动态测试图", enabled = state.connected) { service.startOutput(true) }
             }
         }
+        Text(state.fillMode.hint, Modifier.padding(horizontal = 8.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         Text("让仪表进入投屏模式，再扫描并选择对应设备。", Modifier.padding(horizontal = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
