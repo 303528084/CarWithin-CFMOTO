@@ -431,6 +431,76 @@ class ProjectionService : Service() {
     /** CarLife 七通道是否已连通。UI 用它判断「宿主已经起来了，不用再跳设置页」。 */
     internal fun carLifeLinked(): Boolean = source?.link?.isLinked() ?: false
 
+    /** UI 展示用：上次成功直连的仪表地址。 */
+    internal fun savedDirectHost(): String? = settings.getString(KEY_DIRECT_HOST, null)
+
+    /**
+     * 一键连：把「连仪表 + 起 CarLife + 推流」压成一次点击。
+     *
+     * 返回 null 表示流程已经启动；返回非 null 是**给用户看的一句话**（流程没起来，UI 弹出来）。
+     *
+     * 能自动的：判断本机是否已在仪表网段、起 CarLife、直连保存的地址、开始投送。
+     * 不能自动的：加入加密 Wi-Fi——Android 10 起第三方 App 无权静默入网，只能提示用户去连。
+     */
+    internal fun oneTapConnect(): String? {
+        val saved = settings.getString(KEY_DIRECT_HOST, null)
+        // 还没记录过地址（首次使用 / 升级到这版之前连的）不能直接拒绝，否则这个按钮
+        // 在最需要它的第一次就是死的。退化成「扫当前 /24 找 10930」，仍然只要点一次。
+        if (saved == null) return scanThenConnect()
+        val remote = DirectProbe.parseIpv4(saved)
+            ?: return "记录的仪表地址「" + saved + "」无效，请重新手动连一次。"
+        val candidates = localIpv4Candidates()
+        val local = DirectProbe.pickLocal(remote, candidates.map { it.second })
+        if (local == null) {
+            // 网段不匹配是「一键连」唯一走不通的原因，必须把两边的地址都摊开，
+            // 否则现场只会看到「没反应」。
+            val mine = candidates.joinToString("、") { DirectProbe.text(it.second) }.ifBlank { "没有 Wi-Fi 地址" }
+            record("一键连：不在仪表网段（仪表 $saved，本机 $mine）")
+            return "现在连的不是车机网络。\n\n记录的仪表：$saved\n本机 Wi-Fi：$mine\n\n请先连上车机热点，再点一次。"
+        }
+        record("一键连：本机 " + DirectProbe.text(local) + " 与仪表 " + saved + " 同网段，开始")
+        if (output != null) {
+            record("一键连：已经在投屏，无需重复")
+            return null
+        }
+        if (source == null) {
+            // startCarLife → prepareInstrument 会用记住的地址自动直连并投送。
+            startCarLife(withInstrument = true, canReconnect = false)
+        } else {
+            // 会话还在但投送掉了（常见于锁屏断流之后）：直接重投，route 为空时 startOutput 会自己接回。
+            startOutput(false)
+        }
+        return null
+    }
+
+    /**
+     * 一键连的零输入分支：还没记录仪表地址时，扫本机 /24 的 10930 去找仪表。
+     *
+     * 为什么要先把 CarLife 起起来：扫描命中的 [connectDirect] 末尾会 `startOutput`，
+     * 而它要求 source 非空——先有会话，才能「扫到即出画面」。
+     */
+    private fun scanThenConnect(): String? {
+        val local = DirectProbe.parseIpv4(localWifiAddress().orEmpty())
+            ?: return "没有拿到本机 Wi-Fi 地址。请先连上车机热点，再点一次。"
+        if (source == null) startCarLife(withInstrument = false)
+        record("一键连：还没有记录过仪表地址，扫描 " + DirectProbe.text(local) + "/24 的 " + DirectProbe.PORT)
+        DirectProbe.scan(
+            local,
+            onFound = { found ->
+                main.post {
+                    record("一键连：找到仪表 " + found + "，开始直连")
+                    connectDirect(found)
+                }
+            },
+            onDone = {
+                main.post {
+                    if (output == null) record("一键连：本网段 " + DirectProbe.PORT + " 无应答，请确认仪表已进入投屏页面")
+                }
+            },
+        )
+        return null
+    }
+
     internal fun touch(action: Int, x: Float, y: Float): Boolean {
         val session = source ?: return false
         val width = session.link.canvasWidth

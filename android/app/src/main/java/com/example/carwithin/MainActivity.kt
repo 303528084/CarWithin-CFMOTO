@@ -577,6 +577,40 @@ class MainActivity : ComponentActivity() {
     ) {
         Group {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // 一键连：把「连仪表 + 起 CarLife + 推流」压成一次点击。
+                // 走不通的唯一原因是当前 Wi-Fi 不在仪表网段（Android 10 起第三方应用无权静默入网），
+                // 所以失败时把两边地址摊开并直接给一个去连 Wi-Fi 的入口。
+                var oneTapProblem by remember { mutableStateOf<String?>(null) }
+                // 连接状态一变就重读：首次连成功后这里要从「未记录」立刻变成实际地址。
+                val savedTarget = remember(state.connected, state.outputRunning) { service.savedDirectHost() }
+                Button(
+                    onClick = {
+                        val problem = service.oneTapConnect()
+                        oneTapProblem = problem
+                        // 流程起来了才兜底拉宿主；链路一通会自动切回本页。
+                        if (problem == null) scheduleHostFallback(service)
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("一键连", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Text(
+                    if (savedTarget != null) "上次仪表：$savedTarget · 点了就连它并推流"
+                    else "上次仪表：未记录 · 会扫描本机网段自动找",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                oneTapProblem?.let { message ->
+                    AlertDialog(
+                        onDismissRequest = { oneTapProblem = null },
+                        title = { Text("一键连没走通") },
+                        text = { Text(message) },
+                        confirmButton = {
+                            TextButton(onClick = { oneTapProblem = null; openWifiPanel() }) { Text("去连车机 Wi-Fi") }
+                        },
+                        dismissButton = { TextButton(onClick = { oneTapProblem = null }) { Text("知道了") } },
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text("本机 CarLife", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -730,6 +764,18 @@ class MainActivity : ComponentActivity() {
     private fun savedDirectHost(): String? =
         getSharedPreferences(ProjectionService.PREFS_NAME, MODE_PRIVATE).getString(ProjectionService.KEY_DIRECT_HOST, null)
 
+    /** 打开系统 Wi-Fi 面板（不是 CarWith 设置页）。Android 10+ 用浮层 Panel，低版本退回 Wi-Fi 设置页。 */
+    private fun openWifiPanel() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Intent(android.provider.Settings.Panel.ACTION_WIFI)
+        } else {
+            Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)) }
+        }
+    }
+
     private fun gatewayIp(): String {
         val info = runCatching { wifiManager()?.dhcpInfo }.getOrNull() ?: return ""
         return DirectProbe.dhcpText(info.gateway)
@@ -874,6 +920,8 @@ class MainActivity : ComponentActivity() {
         ui.removeCallbacksAndMessages(null)
         ui.postDelayed({
             if (service.carLifeLinked()) return@postDelayed
+            // 跳之前先说一声：没仪表时用户会被带到 CarWith 页，没有提示会像「App 乱跳」。
+            toast("CarWith 还没起来，正在唤起它…")
             openCarPlus(this, service)
             watchHostReady(service, 0)
         }, HOST_WAIT_MS)
