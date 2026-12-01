@@ -801,8 +801,19 @@ public final class CarLifeLink {
         int px = Math.max(0, Math.min(cw - 1, x));
         int py = Math.max(0, Math.min(chh - 1, y));
         synchronized (touchQueue) {
-            if (messageId == MSG_TOUCH_MOVE && touchQueue.size() > 8) {
-                return true; // 手势跟手优先：积压时丢弃过时的 MOVE
+            // 积压时**合并**而不是丢弃。原来的写法是 `size() > 8 → return true`，即丢掉刚到的
+            // 这一条 MOVE、留住队列里那 8 条旧的——远端会追着一条已经过时的轨迹跑，等抬手才
+            // 一下跳到终点，手感就是「黏、拖不动」。注释写的是「丢弃过时的」，丢的其实是最新的。
+            //
+            // 改成覆盖队尾同类型 MOVE：队列长度不涨、远端永远拿到最新位置、也不会出现跳变。
+            // 正常情况下写入线程跟得上，队列几乎不积压，这个分支等于空转，不影响原有行为。
+            int[] tail = touchQueue.peekLast();
+            if (messageId == MSG_TOUCH_MOVE && tail != null && tail[0] == MSG_TOUCH_MOVE) {
+                tail[1] = px;
+                tail[2] = py;
+                ensureTouchThread();
+                touchQueue.notifyAll();
+                return true;
             }
             touchQueue.add(new int[]{messageId, px, py});
             ensureTouchThread();
