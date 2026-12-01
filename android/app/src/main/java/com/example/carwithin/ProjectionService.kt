@@ -48,7 +48,15 @@ internal data class ProjectionState(
     val height: Int = InstrumentOutput.HEIGHT,
     val outputRunning: Boolean = false,
     val testPattern: Boolean = false,
-    val fps: Int = 20,
+    /**
+     * 协商帧率。这个值同时喂两处：CarLife 画布协商（`MSG_VIDEO_INIT` 的第 3 个字段）和
+     * 仪表侧输出流的 StreamProfile，所以调高它是「两头一起提」。
+     *
+     * 默认 30（2026-12-01 改，原 20）：20fps 一帧就 50ms，加上编解码，手指动到画面动
+     * 有 100ms 上下的滞后，滑动手感明显发黏。30fps 把这块压到约 33ms/帧。
+     * 回退手段是设置页的「画面帧率」，可切 20/25/30，**不用重新出包**。
+     */
+    val fps: Int = 30,
     val model: InstrumentModel = InstrumentModel.NINEBOT_FIVE,
     val fillMode: FillMode = FillMode.FIT,
     val logs: List<String> = emptyList(),
@@ -91,7 +99,8 @@ class ProjectionService : Service() {
         mutableState.update {
             val model = savedModel ?: it.model
             it.copy(
-                fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
+                // 默认 30（与上面的 val fps 保持一致）。用户没手动选过时走这里。
+                fps = settings.getInt("fps", 30).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 30,
                 model = model,
                 // 画布尺寸跟着车型走：UI 上的预览框比例在连上之前就要对。
                 width = model.canvasWidth,
