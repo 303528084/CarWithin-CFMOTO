@@ -52,11 +52,11 @@ internal data class ProjectionState(
      * 协商帧率。这个值同时喂两处：CarLife 画布协商（`MSG_VIDEO_INIT` 的第 3 个字段）和
      * 仪表侧输出流的 StreamProfile，所以调高它是「两头一起提」。
      *
-     * 默认 30（2026-12-01 改，原 20）：20fps 一帧就 50ms，加上编解码，手指动到画面动
-     * 有 100ms 上下的滞后，滑动手感明显发黏。30fps 把这块压到约 33ms/帧。
-     * 回退手段是设置页的「画面帧率」，可切 20/25/30，**不用重新出包**。
+     * 默认 20。2026-12-01 曾把默认改到 30 想压画面滞后，**用户实测无效**（他本来就手动
+     * 设了 30）：「点返回、切换功能都特别慢」跟帧率无关，所以改回来了——留着只会让仪表侧
+     * 编码带宽白翻 1.5 倍。设置页仍可切 20/25/30，想试随时试。
      */
-    val fps: Int = 30,
+    val fps: Int = 20,
     val model: InstrumentModel = InstrumentModel.NINEBOT_FIVE,
     val fillMode: FillMode = FillMode.FIT,
     val logs: List<String> = emptyList(),
@@ -99,8 +99,8 @@ class ProjectionService : Service() {
         mutableState.update {
             val model = savedModel ?: it.model
             it.copy(
-                // 默认 30（与上面的 val fps 保持一致）。用户没手动选过时走这里。
-                fps = settings.getInt("fps", 30).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 30,
+                // 默认 20（与上面的 val fps 保持一致）。用户没手动选过时走这里。
+                fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
                 model = model,
                 // 画布尺寸跟着车型走：UI 上的预览框比例在连上之前就要对。
                 width = model.canvasWidth,
@@ -515,6 +515,8 @@ class ProjectionService : Service() {
         val width = session.link.canvasWidth
         val height = session.link.canvasHeight
         if (!session.hasPicture || width <= 0 || height <= 0) return false
+        // 按下时打点：下一帧上屏时就能算出「触摸→画面更新」的下界（见 onFrameShown）。
+        if (action == android.view.MotionEvent.ACTION_DOWN) session.noteTouchDown()
         return session.link.touch(action, (x * width).toInt(), (y * height).toInt())
     }
 
@@ -670,7 +672,30 @@ class ProjectionService : Service() {
             // （在此之前 SINK 为 null，24 处诊断日志全部被丢弃，出问题时日志区一片空白）。
             // 重连时后建的会话直接覆盖，属于允许行为；关闭时各自只清自己的引用。
             CarLifeLink.setSink(linkSink)
+            surfaceDecoder.onFrameShown = { onFrameShown() }
             main.postDelayed(heartbeat, 1000)
+        }
+
+        /** 记下触摸时刻，等下一次上屏时算「触摸→画面更新」的耗时（只在 DOWN 时调）。 */
+        fun noteTouchDown() {
+            surfaceDecoder.touchAt = SystemClock.elapsedRealtime()
+        }
+
+        /**
+         * 一帧上屏时检查有没有待算的触摸。
+         *
+         * 这个数**是下界不是总量**：它只告诉我们「触摸之后最快多久能看到新画面」，
+         * 里面不含对端把车机 UI 画完的时间。所以判读方式要分清两种结果——
+         * ① 数字很小（100ms 内）但对端反应还是慢 → 慢在对端（CarWith 的车机 UI / 输入派发），
+         *    我们这边再怎么优化也没用；
+         * ② 数字本身就几百毫秒 → 是我们的解码/渲染在积压，可以改。
+         */
+        private fun onFrameShown() {
+            val at = surfaceDecoder.touchAt
+            if (at == 0L) return
+            surfaceDecoder.touchAt = 0L
+            val ms = SystemClock.elapsedRealtime() - at
+            dispatch { record("触摸→上屏 " + ms + " ms") }
         }
 
         override fun onState(message: String) = dispatch {
@@ -805,7 +830,11 @@ class ProjectionService : Service() {
                 " 画布=" + actualWidth + "x" + actualHeight +
                 " 首帧=" + hasPicture +
                 " 已推流=" + (output != null && instrumentDecoder != null) +
-                " 需关键帧=" + surfaceDecoder.needsKeyFrame
+                " 需关键帧=" + surfaceDecoder.needsKeyFrame +
+                // 解码渲染延迟：帧「到达」到「上屏」的时间，峰值清零后重新累计。
+                " 解码延迟=" + surfaceDecoder.lastLatencyMs + "/" + surfaceDecoder.takePeakLatencyMs() + "ms" +
+                // 积压：收到但还没上屏的帧数。持续上涨说明我们这边跟不上，画面会越看越旧。
+                " 积压=" + (received - rendered)
         }
 
         @Synchronized
