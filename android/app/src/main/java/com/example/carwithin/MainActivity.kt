@@ -278,7 +278,7 @@ class MainActivity : ComponentActivity() {
                             // 取根窗口（decorView）的 insets：ViewCompat 要的是 View，不是 Activity。
                             val ime = ViewCompat.getRootWindowInsets(window.decorView)
                                 ?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: -1
-                            DiagLog.log("UI", "全屏可用高=${size.height}px 根窗口IME底=${ime}px")
+                            DiagLog.log("UI", "全屏可用=${size.width}x${size.height}px 根窗口IME底=${ime}px")
                         }
                     },
             ) {
@@ -297,7 +297,7 @@ class MainActivity : ComponentActivity() {
                 val targetHeight = if (heightLimited) maxHeight else maxWidth / ratio
                 AndroidView(
                     modifier = Modifier.align(Alignment.Center).size(targetWidth, targetHeight),
-                    factory = { PreviewView(it, service) },
+                    factory = { PreviewView(it, service, "全屏") },
                     // 画布协商结果变化时框尺寸可能不变，靠 update 再自检一次。
                     update = { it.reportGeometry() },
                 )
@@ -654,7 +654,7 @@ class MainActivity : ComponentActivity() {
                     contentAlignment = Alignment.Center,
                 ) {
                     if (state.carLifeRunning && showLiveSurface) {
-                        AndroidView(modifier = Modifier.fillMaxSize(), factory = { PreviewView(it, service) })
+                        AndroidView(modifier = Modifier.fillMaxSize(), factory = { PreviewView(it, service, "卡片") })
                     } else {
                         Image(painterResource(R.drawable.carwithin_ios_icon), null,
                             Modifier.size(62.dp).clip(RoundedCornerShape(14.dp)))
@@ -1155,8 +1155,12 @@ private fun Setting(
     }
 }
 
-private class PreviewView(context: Context, private val service: ProjectionService) :
-    SurfaceView(context), SurfaceHolder.Callback {
+private class PreviewView(
+    context: Context,
+    private val service: ProjectionService,
+    /** 「全屏」/「卡片」：同一个 View 类被两处布局复用，日志里不带这个就分不清是谁在裁切。 */
+    private val mode: String,
+) : SurfaceView(context), SurfaceHolder.Callback {
     private var surface: android.view.Surface? = null
     private var dragging = false
     private var lastX = 0f
@@ -1205,8 +1209,13 @@ private class PreviewView(context: Context, private val service: ProjectionServi
         if (canvas.width <= 0 || canvas.height <= 0) return
         val visible = android.graphics.Rect()
         getGlobalVisibleRect(visible)
+        // 窗口尺寸用来区分「框比窗口大」（布局 bug）和「框没超窗口、只是被滚动容器裁掉」。
+        val windowView = rootView as? android.view.View
+        val windowWidth = windowView?.width ?: 0
+        val windowHeight = windowView?.height ?: 0
         val key = frameWidth.toString() + "x" + frameHeight + "|" + visible.width() + "x" +
-            visible.height() + "|" + canvas.width + "x" + canvas.height
+            visible.height() + "|" + canvas.width + "x" + canvas.height + "|" +
+            windowWidth + "x" + windowHeight
         if (key == loggedGeometry) return
         loggedGeometry = key
         val frameRatio = frameWidth.toFloat() / frameHeight
@@ -1219,6 +1228,8 @@ private class PreviewView(context: Context, private val service: ProjectionServi
                 " 可见=" + visible.width() + "x" + visible.height() +
                 " 画布=" + canvas.width + "x" + canvas.height +
                 " 比例差=" + drift + "%" +
+                " 模式=" + mode +
+                " 窗口=" + windowWidth + "x" + windowHeight +
                 if (clipped) " 被裁切：触摸落点与肉眼位置会不一致" else "",
         )
     }
