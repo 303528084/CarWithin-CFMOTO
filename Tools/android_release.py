@@ -45,7 +45,7 @@ import sys
 import urllib.error
 import urllib.request
 
-DEFAULT_REPO = "303528084/CarWithin-CFMOTO-Android"  # 只推自己的仓库，不碰上游
+DEFAULT_REPO = "303528084/CarWithin-CFMOTO62"  # 只推自己的仓库，不碰上游
 API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 
