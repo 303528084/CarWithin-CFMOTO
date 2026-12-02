@@ -62,8 +62,8 @@ gradle :app:testDebugUnitTest :app:assembleDebug --offline `
 
 产物：`android/app/build/outputs/apk/debug/app-debug.apk`。单元测试 172 条。
 
-当前源码版本 `1.1.0（versionCode 3）`，最近一次发布：[android-v1.1.0](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.0)。
-HEAD 比发布更新（补了诊断日志：几何尺寸、解码延迟、`【D1】` 逐帧请求标记），尚未发版。
+当前源码版本 `1.1.1（versionCode 4）`，最近一次发布：[android-v1.1.1](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.1)
+（含触摸合并 MOVE、解码延迟自测、心跳三数、几何日志、`【D1】` 逐帧请求日志）。
 
 ## 与上游的关系
 
