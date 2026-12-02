@@ -64,7 +64,8 @@ gradle :app:testDebugUnitTest :app:assembleDebug --offline `
 
 产物：`android/app/build/outputs/apk/debug/app-debug.apk`。单元测试 172 条。
 
-当前源码版本 `1.1.1（versionCode 4）`，最近一次发布：[android-v1.1.1](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.1)
+当前源码版本 `1.1.2（versionCode 5）`，**尚未发版**；最近一次发布仍是 [android-v1.1.1](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.1)。
+1.1.2 相对 1.1.1 只改图标：换成自研的「环形仪表」图标（CFMOTO 绿松石 + 近黑），含 Android 13 单色层。
 （含触摸合并 MOVE、解码延迟自测、心跳三数、几何日志、`【D1】` 逐帧请求日志）。
 
 ## 与上游的关系
