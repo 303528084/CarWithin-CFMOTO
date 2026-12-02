@@ -23,6 +23,15 @@ final class TailingConnection implements AutoCloseable {
     private final CountDownLatch identified=new CountDownLatch(1),videoArrived=new CountDownLatch(1),mediaStarted=new CountDownLatch(1);
     private String phoneId;
     private boolean videoPrefixSent;
+    /**
+     * 春风在 10920 上收到的 114 逐帧请求次数。
+     *
+     * 为什么要有它：D1（114 走 10920 还是 10921）原本只能靠「没有出现 10921 的告警」这种**反证**来判，
+     * 日志里没有任何正面证据。而能出图这件事本身就已经证明 114 在 10920（sendAvc 只从 video=10920 读，
+     * 且要求 command==114），所以这里补一条正面日志，让导出文件自己说话。
+     * 只在第 1~3 次和每 100 次打一行：逐帧打会把日志区冲掉。
+     */
+    private int framePulls;
     private volatile Socket reverseControl;
     private boolean zeeho(){return profile.transport()==StreamProfile.Transport.ZEEHO_TCP;}
     /** CFMOTO 6.2 inch (春风): the same PXC topology as Tailing/Zeeho, but the control channel adds
@@ -314,7 +323,7 @@ final class TailingConnection implements AutoCloseable {
                     // 然后 sendAvc 那头等不到请求、5 秒超时、整场投屏挂掉，排查时根本联想不到这里。
                     // 不在 10921 上真的响应 114：那需要跨 socket 协调帧拉取握手，属重构，实车确认前不做。
                     if(cfmoto()) {
-                        listener.log("【春风告警】114 逐帧拉取请求出现在 10921 媒体通道（"+payload.length
+                        listener.log("【D1】【春风告警】114 逐帧拉取请求出现在 10921 媒体通道（"+payload.length
                                 +" 字节）：本机只在 10920 消费该请求，本次投屏将无法出图。"
                                 +"请把本段日志反馈给开发者，用于修正端口假设。");
                         break;
@@ -352,6 +361,8 @@ final class TailingConnection implements AutoCloseable {
             // 而首字节已消费后放弃这一帧只会丢字节、让后续永久错位，所以中段停流必须结束会话。
             TailingProtocol.Auxiliary request=TailingProtocol.readAuxiliary(s.getInputStream(),s::setSoTimeout,5000,5000);
             if(!TailingProtocol.frameRequest(request))throw new IOException("春风逐帧请求格式不匹配（命令 "+request.command()+"）");
+            if(++framePulls<=3||framePulls%100==0)
+                listener.log("【D1】114 逐帧请求到达 10920（第 "+framePulls+" 次）：D1 成立，帧走视频通道");
             out.write(TailingProtocol.h264Frame(annexB));
             out.flush();
             return;
