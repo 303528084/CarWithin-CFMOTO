@@ -317,11 +317,11 @@ final class TailingConnection implements AutoCloseable {
                     out.write(TailingProtocol.auxiliary(97,token,(cfmoto()?"{\"state\":0}":"{\"supportFunction\":0}").getBytes(StandardCharsets.UTF_8)));out.flush();break;
                 case 32:break; // Do not execute screen touch commands.
                 case 114:
-                    // 目前最大的未验证假设：仪表每帧的 114 拉取请求走 10920 还是 10921，没有实车确认。
-                    // 本机只在 10920（video socket）消费 114；若它其实出现在 10921，这里的告警就是
-                    // 「投屏不出图」的第一现场 —— 否则只会被当成一条不起眼的「未命名命令 0x72」丢掉，
-                    // 然后 sendAvc 那头等不到请求、5 秒超时、整场投屏挂掉，排查时根本联想不到这里。
-                    // 不在 10921 上真的响应 114：那需要跨 socket 协调帧拉取握手，属重构，实车确认前不做。
+                    // 2026-12-01 实车已出图 → D1（114 走 10920 还是 10921）关闭：它在 10920，由 sendAvc 消费。
+                    // 本分支保留为守卫：若某台仪表把 114 发到 10921，这里是「投屏不出图」的第一现场，
+                    // 否则只会被当成一条不起眼的「未命名命令 0x72」丢掉，然后 sendAvc 那头等不到请求、
+                    // 5 秒超时、整场投屏挂掉，排查时根本联想不到这里。
+                    // 不在 10921 上真的响应 114：那需要跨 socket 协调帧拉取握手，属重构，且已知车型用不到。
                     if(cfmoto()) {
                         listener.log("【D1】【春风告警】114 逐帧拉取请求出现在 10921 媒体通道（"+payload.length
                                 +" 字节）：本机只在 10920 消费该请求，本次投屏将无法出图。"
