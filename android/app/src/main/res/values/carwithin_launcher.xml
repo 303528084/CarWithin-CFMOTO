@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="carwithin_launcher_background">#010529</color>
+    <!-- 新图标底色：近黑，和仪表屏的暗场一致 -->
+    <color name="carwithin_launcher_background">#06090B</color>
 </resources>

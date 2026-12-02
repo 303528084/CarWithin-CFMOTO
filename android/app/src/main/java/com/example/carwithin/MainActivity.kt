@@ -419,7 +419,7 @@ class MainActivity : ComponentActivity() {
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                                         ) {
-                                            Image(painterResource(R.drawable.carwithin_ios_icon), null,
+                                            Image(painterResource(R.drawable.carwithin_icon), null,
                                                 Modifier.size(60.dp).clip(RoundedCornerShape(16.dp)))
                                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Text("CarWithin", style = MaterialTheme.typography.titleLarge,
@@ -656,7 +656,7 @@ class MainActivity : ComponentActivity() {
                     if (state.carLifeRunning && showLiveSurface) {
                         AndroidView(modifier = Modifier.fillMaxSize(), factory = { PreviewView(it, service, "卡片") })
                     } else {
-                        Image(painterResource(R.drawable.carwithin_ios_icon), null,
+                        Image(painterResource(R.drawable.carwithin_icon), null,
                             Modifier.size(62.dp).clip(RoundedCornerShape(14.dp)))
                     }
                 }
