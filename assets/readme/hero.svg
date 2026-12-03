@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="heroTitle heroDesc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <title id="heroTitle">CarWithin：把手机的 CarLife 画面投到春风 CFMOTO 6.2 寸仪表</title>
+  <desc id="heroDesc">左侧是项目名与一句话说明；右侧是一台 6.2 寸仪表的示意，标注原生面板 1025×515、H.264 推流 1024×516、出帧约 20 fps，并用底边一条青色细线表示把 515 行补成 516 行偶数行。</desc>
+
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+      .mono { font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, 'PingFang SC', 'Microsoft YaHei', monospace; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="400" rx="24" fill="#060C0F"/>
+
+  <!-- 左：身份与一句话说明 -->
+  <g id="title-block" transform="translate(64 0)">
+    <text class="mono" x="0" y="86" font-size="18" letter-spacing="1.6" fill="#66797E">PERSONAL ANDROID FORK · 只做安卓侧</text>
+
+    <text class="sans" x="0" y="178" font-size="74" font-weight="700" letter-spacing="-1.2" fill="#EDF4F4">CarWithin</text>
+
+    <text class="sans" x="0" y="224" font-size="27" fill="#B9CBCE">红米手机 → 春风 CFMOTO 6.2 寸仪表</text>
+
+    <text class="sans" x="0" y="276" font-size="24" fill="#D8E4E5">把手机的 CarLife 画面推到车上仪表，</text>
+    <text class="sans" x="0" y="308" font-size="24" fill="#D8E4E5">并用仪表上的触摸操作手机。</text>
+
+    <text class="mono" x="0" y="358" font-size="17" fill="#66797E">实车确认 · Android 8.0+ · AGPL-3.0</text>
+  </g>
+
+  <!-- 右：目标面板的几何与真实规格 -->
+  <g id="cluster-geometry">
+    <rect x="668" y="88" width="464" height="257" rx="18" fill="#0E171B" stroke="#1B2A2E" stroke-width="1.5"/>
+    <rect x="692" y="112" width="416" height="209" rx="5" fill="#05090B" stroke="#24383F" stroke-width="1.5"/>
+
+    <g id="cluster-specs">
+      <text class="sans" x="714" y="150" font-size="18" fill="#7E9195">原生面板</text>
+      <text class="mono" x="1086" y="150" font-size="21" fill="#EDF4F4" text-anchor="end">1025 × 515</text>
+
+      <text class="sans" x="714" y="186" font-size="18" fill="#7E9195">H.264 推流</text>
+      <text class="mono" x="1086" y="186" font-size="21" fill="#46EBDF" text-anchor="end">1024 × 516</text>
+
+      <text class="sans" x="714" y="222" font-size="18" fill="#7E9195">出帧</text>
+      <text class="mono" x="1086" y="222" font-size="21" fill="#EDF4F4" text-anchor="end">≈20 fps</text>
+    </g>
+
+    <text class="sans" x="714" y="292" font-size="17" fill="#7E9195">515 是奇数行，底边补 1 行凑偶数</text>
+
+    <!-- 515 是奇数行：底边这一条就是补出来的那一行 -->
+    <rect x="714" y="312" width="372" height="5" rx="2.5" fill="#46EBDF"/>
+  </g>
+</svg>
