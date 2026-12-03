@@ -53,13 +53,14 @@ CarWithin（Android 前台服务 + CPU/Wi-Fi 高性能锁）
 
 ## 构建
 
-环境：JDK 21、Gradle 9.4.1、Android SDK（compileSdk 36）。
+环境：JDK 21、Gradle 9.4.1、Android SDK（compileSdk 37，需已安装 `android-37.0`）。
 
 ```powershell
 $env:JAVA_HOME='D:\tools\jdk-21'
 cd android      # 注意：Gradle 工程根是 android/，不是仓库根
+# -P 参数必须整段加引号：PowerShell 会剥掉裸写的 -P 前缀，gradle 会把它当任务名
 gradle :app:testDebugUnitTest :app:assembleDebug --offline `
-  -Porg.gradle.java.installations.paths=D:/tools/jdk-21 -Pandroid.overridePathCheck=true
+  '-Porg.gradle.java.installations.paths=D:/tools/jdk-21' '-Pandroid.overridePathCheck=true'
 ```
 
 产物：`android/app/build/outputs/apk/debug/app-debug.apk`。单元测试 172 条。
