@@ -41,7 +41,7 @@
       <text class="mono" x="1086" y="222" font-size="21" fill="#EDF4F4" text-anchor="end">≈20 fps</text>
     </g>
 
-    <text class="sans" x="714" y="292" font-size="17" fill="#7E9195">515 是奇数行，底边补 1 行凑偶数</text>
+    <text class="sans" x="714" y="292" font-size="17" fill="#7E9195">515 是奇数行，底边补一行凑成偶数</text>
 
     <!-- 515 是奇数行：底边这一条就是补出来的那一行 -->
     <rect x="714" y="312" width="372" height="5" rx="2.5" fill="#46EBDF"/>

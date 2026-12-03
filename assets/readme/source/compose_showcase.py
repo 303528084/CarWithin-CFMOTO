@@ -27,7 +27,7 @@ REG = os.path.join(FONT_DIR, "msyh.ttc")      # 微软雅黑
 BOLD = os.path.join(FONT_DIR, "msyhbd.ttc")   # 微软雅黑 Bold
 
 SCREENS = [
-    ("home.png", "首页", "启动本机 CarLife · 输出 春风 6.2 寸"),
+    ("home.png", "首页", "启动本机 CarLife · 输出春风 6.2 寸"),
     ("settings.png", "设置", "当前输出、画面帧率、检查更新"),
     ("diagnostics.png", "诊断与实验", "本机自测解码延迟 · 导出日志"),
 ]

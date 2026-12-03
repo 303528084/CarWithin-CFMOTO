@@ -12,23 +12,23 @@
 
 ## 这是什么
 
-[xmz28/CarWithin](https://github.com/xmz28/CarWithin) 的**个人 Android 分支**，只服务一种配置：
+这是 [xmz28/CarWithin](https://github.com/xmz28/CarWithin) 的个人 Android 分支，只服务一种配置：
 
 **红米手机 + 小米 CarWith（百度 CarLife 组件）→ 春风 CFMOTO 6.2 寸仪表。**
 
-手机充当车机：CarWithin 从本机 CarLife 取画面，重编码成 H.264 推给仪表；仪表上的触摸原路回传给 CarLife。上游是 iOS（iPhone + CarPlay）项目，**本分支只做安卓侧**，改动全部落在 `android/`。
+手机在这个组合里当车机用：CarWithin 从本机 CarLife 取画面，重编码成 H.264 推给仪表；仪表上的触摸事件再原路送回 CarLife。上游是 iOS（iPhone + CarPlay）项目，这个分支只做安卓侧，改动都落在 `android/`。
 
 ## 先判断能不能用
 
 | 你的情况 | 结论 |
 | --- | --- |
-| 红米 + 春风 6.2 寸 | ✅ 实车验证过：出图 + 触摸 |
-| 其他 Android 手机 | ⚠️ 代码通用，小米三项放行与 CarWith 版本需自验 |
-| 九号 / 台铃 / 极核等车型 | ⚠️ 沿用上游 Profile，本机无硬件，未验证 |
-| 已装上游官方版 | ⚠️ 签名不同，**不能互相覆盖**，切换要先卸载 |
-| iOS / CarPlay | ❌ 请用上游 |
+| 红米 + 春风 6.2 寸 | ✅ 实车验证过：出图、触摸都能用 |
+| 其他 Android 手机 | ⚠️ 代码是通用的，但小米那三项放行和 CarWith 版本要自己试 |
+| 九号 / 台铃 / 极核等车型 | ⚠️ 用的是上游的车型配置，我这边没有这些车，没验证过 |
+| 已装上游官方版 | ⚠️ 签名不同，不能覆盖安装，要先卸载官方版 |
+| iOS / CarPlay | ❌ 这个分支没有 iOS，请用上游 |
 
-> 实车环境：Redmi 23113RKC6C（HyperOS）· 春风 CFMOTO 6.2 寸（原生 1025×515）· 小米 CarWith `com.miui.carlink` + 百度 CarLife `com.baidu.carlife.xiaomi`。
+> 实车环境：Redmi 23113RKC6C（HyperOS）、春风 CFMOTO 6.2 寸（原生 1025×515）。车联组件是小米 CarWith（`com.miui.carlink`）和百度 CarLife（`com.baidu.carlife.xiaomi`）。
 
 ## 手机端界面
 
@@ -36,27 +36,29 @@
   <img src="./assets/readme/showcase.png" width="100%" alt="CarWithin 手机端三张实机截图：首页、设置、诊断与实验">
 </p>
 
-首页负责启动与选输出，设置里选车型和帧率，诊断与实验可自测解码延迟、导出日志。三张都是实机截图。
+首页负责启动和选输出；设置里选车型与帧率；诊断与实验能自测解码延迟、导出日志。
 
 ## 装完先做四步
 
-1. **装 APK** — 下载 [CarWithin-android-1.1.1.apk](https://github.com/303528084/CarWithin-CFMOTO62/releases/download/android-v1.1.1/CarWithin-android-1.1.1.apk)（debug 签名，自用包）。从上游官方版切过来必须先卸载。
-2. **小米放行三项** — 设置 → 应用管理 → CarWithin：权限管理里的 **后台弹出界面**、**省电策略 → 无限制**、**允许自启动**。只靠唤醒锁挡不住 MIUI 的后台冻结，adb 也改不了。
-3. **选输出、找仪表** — 仪表先进投屏 / 互联页面；CarWithin → 设置 → **当前输出 → 春风 6.2 寸** → **自动查找仪表**。
+1. **装 APK** — 下载 [CarWithin-android-1.1.1.apk](https://github.com/303528084/CarWithin-CFMOTO62/releases/download/android-v1.1.1/CarWithin-android-1.1.1.apk)（debug 签名的自用包）。如果之前装的是上游官方版，要先卸载再装。
 
-   > 仪表热点没有默认网关，显示 `0.0.0.0` 是正常的，**不要手填网关**。
+2. **给小米放行三项** — 设置 → 应用管理 → CarWithin：打开 **后台弹出界面**，**省电策略** 改为 **无限制**，再打开 **允许自启动**。不做这三项，锁屏后进程会被冻结、拉起 CarWith 也会被静默拦掉，而且只能在系统设置里手动改。
 
-4. **启动** — 回首页点 **「启动本机 CarLife」**；之后启动会自动接回上次的仪表。
+3. **选输出、找仪表** — 先在仪表上进入投屏或互联页面，然后 CarWithin → 设置 → **当前输出 → 春风 6.2 寸** → **自动查找仪表**。
 
-连接方式优先 **WLAN 直连**（与仪表做 Wi-Fi Direct 组网），实测延迟明显低于仪表热点。只有走「仪表热点」时才需要在系统里手动连接，并选**保持连接**。
+   > 仪表热点没有默认网关，显示 `0.0.0.0` 是正常的；仪表 IP 不要用网关地址去填，让「自动查找仪表」自己找。
 
-## 链路
+4. **启动** — 回到首页点 **「启动本机 CarLife」**。以后启动 CarLife，CarWithin 会自动接回上次那台仪表。
+
+连接方式优先用 **WLAN 直连**：手机和仪表做 Wi-Fi Direct 组网，实测比仪表热点延迟低不少。要走「仪表热点」的话，得在系统里手动连一次，并在提示里选 **保持连接**。Android 10 以后应用不能自己加入加密 Wi-Fi，这一步只能自己来。
+
+## 链路与端口
 
 <p align="center">
   <img src="./assets/readme/chain.svg" width="100%" alt="链路示意：CarLife 七条本地通道经 CarWithin 预览解码、重编码、推流到仪表 10920，仪表触摸回传到 CarLife 9340">
 </p>
 
-画面走 10920、触摸走 9340；10930 用于探测，10921 / 10922 是控制面。`EasyConn` 只是 Wi-Fi Direct 设备名的匹配前缀，不是第二套协议。
+画面走 10920：仪表每拉一帧就先发一次 114 请求，CarWithin 收到后再把这一帧写回去。触摸走 9340 回到 CarLife。10930 用来探测仪表，10921 和 10922 是控制面。代码里出现的 `EasyConn` 只是 Wi-Fi Direct 设备名的匹配前缀，不是另一套协议。
 
 ## 当前状态
 
@@ -65,25 +67,22 @@
 | 春风 6.2 寸出图（H.264 1024×516，原生 1025×515 补偶数行） | ✅ 实车确认 |
 | 仪表触摸回传 | ✅ 实机确认 |
 | 锁屏不断流（进程不被冻结） | ✅ 实机确认 |
-| 记住上次仪表地址，启动自动接回并投送 | ✅ 实机确认 |
-| 拉起本机 CarWith（6 秒宽限期，未通则跳设置页、就绪后自动切回） | ✅ 实机确认 |
-| 断线重连 | ⚠️ 断开后手点「启动本机 CarLife」即恢复；不做自动重连是设计取舍 |
-| 长时间稳定性 | ✅ 12-02 实车单进程存续 57 分钟、16 次会话，无崩溃 / 无 ANR / 无冻结 |
-| 界面裁切（卡片态，左右各 81 px） | ⚠️ 实车确认不影响使用，客观仍偶发（12.9 s ~ 171 s 自愈，未修） |
+| 记住上次仪表地址，启动后自动接回并投送 | ✅ 实机确认 |
+| 拉起本机 CarWith（给 6 秒宽限期，没起来就跳设置页，就绪后自动切回） | ✅ 实机确认 |
+| 断线重连 | ⚠️ 断开后手点一次「启动本机 CarLife」就恢复；不做自动重连是有意的取舍 |
+| 长时间稳定性 | ✅ 12-02 实车单进程跑了 57 分钟、16 次会话，没有崩溃、ANR 或冻结 |
 
-> ✅ 指**用户实车确认可用**；括号与 ⚠️ 写的是仍然存在、但已验证不影响使用的现象。
+> ✅ 指在实车或真机上确认过；⚠️ 是能用但有前提，前提写在同一行里。
 
 ## 已知限制
 
-- **接入方式优先 WLAN 直连**：Android 10+ 不允许第三方应用静默加入加密 Wi-Fi。走「仪表热点」时必须手动连接并选**保持连接**，否则系统过一会儿就断。
-- **小米必须手动放行三项**：见「装完先做四步」第 2 步，adb 改不了。
-- **帧率可选 20 / 30**：协商 30 只是放开上限，实际出帧仍约 20.7 fps；实车体感 30 并不更好，默认已回到 20。
-- **投屏界面里键盘不会顶起窗口**：导航不需要打字，这项决定不处理。
-- **不要手填网关**：走「仪表热点」时该热点没有默认网关（显示 `0.0.0.0` 是正常的），一律用「自动查找仪表」。
+- **画面裁切还没修**：卡片态下左右各少约 81 px，实测不影响使用；偶尔出现，12.9 s 到 171 s 之间会自己恢复。
+- **帧率默认 20**：协商 30 只是放开了上限，实际出帧仍在 20 fps 上下；实车上 30 帧的点击反馈反而更差。
+- **投屏界面里键盘不会顶起窗口**：导航用不到打字，暂时不处理。
 
 ## 从源码构建
 
-环境：JDK 21、Gradle 9.4.1、Android SDK（compileSdk 37，需已安装 `android-37.0`）。**Gradle 工程根是 `android/`，不是仓库根。**
+构建需要 JDK 21、Gradle 9.4.1 和 Android SDK（compileSdk 37，要先装好 `android-37.0`）。注意 Gradle 工程的根目录是 `android/`，不是仓库根。
 
 ```powershell
 $env:JAVA_HOME='D:\tools\jdk-21'
@@ -92,26 +91,26 @@ gradle :app:testDebugUnitTest :app:assembleDebug --offline `
   '-Porg.gradle.java.installations.paths=D:/tools/jdk-21' '-Pandroid.overridePathCheck=true'
 ```
 
-> `-P` 参数必须整段加引号：PowerShell 会剥掉裸写的 `-P` 前缀，Gradle 随后把它当成任务名。
+> `-P` 开头的参数必须整段加引号：PowerShell 会把裸写的 `-P` 前缀吃掉，Gradle 随后把它当成任务名。
 
-产物在 `android/app/build/outputs/apk/debug/app-debug.apk`，单元测试 172 条。CI 跑同一道门禁（[android-ci.yml](.github/workflows/android-ci.yml)）。
+产物在 `android/app/build/outputs/apk/debug/app-debug.apk`。单元测试 172 条，CI 跑的是同一条门禁命令（[android-ci.yml](.github/workflows/android-ci.yml)）。
 
-## 版本
+## 版本与发布
 
 | 版本 | 状态 |
 | --- | --- |
-| [`v1.1.1`](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.1) | ✅ 已发布（versionCode 4）：触摸合并 MOVE、解码延迟自测、心跳三数、`【D1】` 逐帧请求日志 |
-| 1.1.2（HEAD） | ⏳ 未发版（versionCode 5）：相对 1.1.1 只换了图标 —— 自研「环形仪表」，CFMOTO 绿松石 + 近黑，含 Android 13 单色层 |
+| [`v1.1.1`](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.1) | ✅ 已发布（versionCode 4）：触摸滑动改为合并队列末尾的 MOVE、新增本机解码延迟自测、心跳里多了三个数、春风 `【D1】` 逐帧请求日志 |
+| 1.1.2（HEAD） | ⏳ 还没发版（versionCode 5）：相对 1.1.1 只动了图标——自己画的「环形仪表」，CFMOTO 绿松石配近黑，含 Android 13 的单色层 |
 
 ## 与上游的关系
 
-- 上游：[xmz28/CarWithin](https://github.com/xmz28/CarWithin)（iOS 应用 + 官方 Android 版）；本分支从不修改上游文件。
-- `App/`、`Sources/`、`Tools/`、`Tests/` 是上游 iOS 代码，不参与 Android 构建，保留只为跟进上游。
-- 定期 `git merge origin/main` 跟进上游 iOS 改动，合并后 Android 构建产物字节不变，互不干扰。
-- 仓库里的 `README.en.md`、`README.zh-CN.md`、`android/README.md` 都是上游说明，对本分支不适用；**本文件是唯一权威描述**。
-- 许可：[AGPL-3.0](LICENSE)，上游与各位贡献者的署名保留。
+- 上游是 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（iOS 应用 + 官方 Android 版）。这个分支不修改上游的任何文件。
+- `App/`、`Sources/`、`Tools/`、`Tests/` 都是上游的 iOS 代码，不参与 Android 构建，保留它们只是为了跟进上游。
+- 定期 `git merge origin/main` 跟进上游的 iOS 改动；合并之后 Android 构建产物字节不变，两边互不干扰。
+- 仓库里的 `README.en.md`、`README.zh-CN.md`、`android/README.md` 都是上游的说明，对这个分支不适用，情况以本文件为准。
+- 许可：[AGPL-3.0](LICENSE)，上游和各位贡献者的署名都保留。
 
-## 文档
+## 文档索引
 
 | 想知道什么 | 先读 |
 | --- | --- |
