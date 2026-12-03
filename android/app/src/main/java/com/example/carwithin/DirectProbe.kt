@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -119,14 +120,22 @@ object DirectProbe {
             Thread(runnable, "DirectProbe").apply { isDaemon = true }
         }
         for (host in hosts) {
-            pool.execute {
-                if (found.get()) return@execute
-                if (!probe(host, local, timeoutMs)) return@execute
-                if (found.compareAndSet(false, true)) {
-                    onFound(host)
-                    // 已经找到就不必再打完剩下的地址。
-                    pool.shutdownNow()
+            if (found.get()) break
+            try {
+                pool.execute {
+                    if (found.get()) return@execute
+                    if (!probe(host, local, timeoutMs)) return@execute
+                    if (found.compareAndSet(false, true)) {
+                        onFound(host)
+                        // 已经找到就不必再打完剩下的地址。
+                        pool.shutdownNow()
+                    }
                 }
+            } catch (_: RejectedExecutionException) {
+                // 竞态：某一探测线程已抢先找到目标并 shutdownNow，本循环还在派发剩余地址。
+                // 必须在此吞掉并停止派发，否则异常会冒泡出 scan() 交给调用方。
+                // 真机上仪表常在 .1，首个地址即命中，比 CI 更容易踩到这条路径。
+                break
             }
         }
         pool.shutdown()
