@@ -27,8 +27,8 @@
 | 查某个 PR 或某轮改动当时怎么做的 | `docs/archive/车型适配整合.md`（过程流水，42 KB，按需再翻） |
 | 搞清 PXC 线格式与帧封装 | `docs/凯越450RR曼岛II-协议分析与实现.md`（唯一从 PCAP 到结论的完整证据链） |
 | 实车验收怎么测 | `docs/凯越450RR曼岛II-测试与交付.md` 的 6 步复测清单 |
-| 版本号递增与发布规则 | 本文件 5.1 节 + `android/version-history.json`（`UPDATE-PROTOCOL.md` 是上游遗留的 iOS 协议，不适用） |
-| 从源码构建 | 本文件第 6 节（`SOURCE-BUILD.md` 是上游遗留文档，版本号已过期） |
+| 版本号递增与发布规则 | 本文件 5.1 节 + `android/version-history.json` |
+| 从源码构建 | 本文件第 6 节 + `android/README.md` |
 | 触摸 / 视频时间线问题 | 本文件第 4 节的链路速查，再进代码 |
 
 ## 3. 红线
@@ -40,7 +40,7 @@
 5. **只读设备**：不写 BMS 配置。**不复制他人身份材料**（phoneUUID / 公钥 / 签名 / 图片字体），一律用本机生成的 RSA 身份。
 6. **不要把「菜单能渲染」当成「兼容性已验证」。** 未实车跑过就不写「已支持」。
 7. **gitignore 的本地配置不当垃圾删。** `android/local.properties`（`sdk.dir`）不进 git，删了工作区 `git status` 照样干净，但构建会失去 SDK 路径。清理临时 worktree / 批量删文件前，先确认路径不是仓库工作树本身（见第 6 节的「临时 worktree 纪律」）。
-8. **上游遗留文档不要当权威看。** `README.en.md`、`README.zh-CN.md`、`SOURCE-BUILD.md`、`UPDATE-PROTOCOL.md`、`HTTPS-SETUP.md`、`THIRD_PARTY_NOTICES.txt`、`android/README*.md` 都是上游留下的、描述已移除的 iOS 部分；本项目以 `README.md` 与本文件为准。
+8. **文档以 `README.md` 与 `AGENTS.md` 为准。** 上游的说明文档（`README.en.md`、`SOURCE-BUILD.md`、`UPDATE-PROTOCOL.md`、`HTTPS-SETUP.md`、`THIRD_PARTY_NOTICES.txt`）已于 2026-12 删除，需要时从 git 历史（`571b230` 之前）取回。**不要再往仓库加回上游文档**；新增说明写进本项目自己的文档里。
 
 ## 4. 链路速查（改代码前先定位在这条链的哪一段）
 
@@ -64,14 +64,12 @@
 
 | 位置 | 文档写的 | 实际 |
 | --- | --- | --- |
-| `README.md:56` | compileSdk **36** | 构建脚本是 **37**（`android/app/build.gradle.kts:9`）；`android-37.0` 已装 |
-| `README.md:61-63` 的构建命令 | 可直接复制粘贴 | **在 PowerShell 里会失败**：`-Pxxx=yyy` 未加引号时 `-P` 前缀被 PowerShell 剥离，gradle 会把它当成任务名。必须整段加引号，见第 6 节 |
-| `SOURCE-BUILD.md:28`、`android/README.md:9,45` | 公开版本 `1.0.7`、标签 `android-v1.0.7` | 该标签**不存在**；实际标签只有 `android-v1.0.0 / v1.1.0 / v1.1.1` |
-| `docs/yanyang-bms-experimental.md:37` | 跑 `Tools/test_yanyang_bms.sh` | 该脚本**已删除**（同文档首行自己也说了） |
+| `README.md` 的构建命令 | 可直接复制粘贴 | **在 PowerShell 里会失败**：`-Pxxx=yyy` 未加引号时 `-P` 前缀被 PowerShell 剥离，gradle 会把它当成任务名。必须整段加引号，见第 6 节 |
 | `README.md`「PXC / EasyConn」 | 像两套协议 | `EasyConn` 只是 Wi-Fi Direct 设备名匹配前缀（`DeviceCatalog.java:16`），不是协议 |
+| `docs/yanyang-bms-experimental.md:37` | 跑 `Tools/test_yanyang_bms.sh` | 该脚本随 iOS 代码移除，可从 git 历史取回 |
 | `DeviceCatalog.java:19` | — | 春风设备名用宽松正则匹配，注释自己标注「待实车确认后收紧」，**至今未收紧** |
 
-上述漂移里，`README.md` 属本项目文件；`SOURCE-BUILD.md`、`UPDATE-PROTOCOL.md`、`android/README*.md` 等是**上游遗留文档**，描述的是已移除的 iOS 部分，不要据此操作，也不要为了「修漂移」去改它们。
+> 上游的 `SOURCE-BUILD.md` / `UPDATE-PROTOCOL.md` / `android/README.md` 里那些「1.0.7 / `android-v1.0.7`」的过期描述，已随文档删除或重写，不再列为漂移项。
 
 ## 5.1 发布流程（Android）
 

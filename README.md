@@ -121,23 +121,34 @@ gradle :app:testDebugUnitTest :app:assembleDebug --offline `
 
 - 仓库只包含 Android 端实现（`android/`）与文档（`docs/`）；上游的 iOS 代码（`App/`、`Sources/`、`Tools/`、`Tests/`、`Legacy62Original/` 等）已于 2026-12 移除，需要时可从 git 历史找回。
 
-### 上游遗留文档（不适用于本项目）
+### 上游遗留文档（已删除）
 
-下面这些文件描述的是**已移除的 iOS 部分**，只在 git 历史里有对应代码，**不要照着操作**：
+原先保留的 5 份上游文档已删除，需要时从 git 历史找回（`571b230` 之前的提交）：
 
-| 文件 | 原内容 | 现状 |
+| 原文件 | 内容 | 删除理由 |
 | --- | --- | --- |
-| `README.en.md` | 上游项目首页（iOS 版为主，含 1.0.7 旧 Android 下载） | 链接指向 `xmz28/CarWithin`，下载到的不是本项目版本 |
-| `SOURCE-BUILD.md` | iOS / Android 1.0.7 的源码构建说明 | 版本号过期，`App/Info.plist` 已不存在 |
-| `UPDATE-PROTOCOL.md` | **iOS** 更新协议（`ios-update.json`、`CFBundleVersion`） | 与 Android 的应用内更新无关，本项目规则见 [AGENTS.md](AGENTS.md) 5.1 节 |
-| `HTTPS-SETUP.md` | iPhone「HTTPS 设置」页说明 | 该设置项随 iOS 代码移除，Android 端没有此功能 |
-| `THIRD_PARTY_NOTICES.txt` | 上游 iOS 第三方声明（MFiSAP/Pairing/TailingConnection 等） | Android 端的声明见 `android/THIRD_PARTY_NOTICES.md` |
+| `README.en.md` | 上游项目首页（iOS 为主，含 1.0.7 旧 Android 下载） | 链接指向 `xmz28/CarWithin`，下载到的不是本项目版本；其中**许可证归属声明已迁入下方「许可与来源」** |
+| `SOURCE-BUILD.md` | iOS / Android 1.0.7 源码构建说明 | 版本号过期、`App/Info.plist` 已不存在；构建步骤见 [android/README.md](android/README.md) 与 [AGENTS.md](AGENTS.md) 第 6 节 |
+| `UPDATE-PROTOCOL.md` | **iOS** 更新协议（`ios-update.json`、`CFBundleVersion`） | 与 Android 应用内更新无关，本项目规则见 [AGENTS.md](AGENTS.md) 5.1 节 |
+| `HTTPS-SETUP.md` | iPhone「HTTPS 设置」页说明 | 该设置项随 iOS 代码移除，Android 端无此功能 |
+| `THIRD_PARTY_NOTICES.txt` | 上游 iOS 第三方声明（MFiSAP/Pairing/TailingConnection 等） | 对应 iOS 代码已移除、不再随本项目分发；Android 端声明见 [android/THIRD_PARTY_NOTICES.md](android/THIRD_PARTY_NOTICES.md) |
 
 `README.zh-CN.md` 只有一行跳转（→ `README.md`），保留无副作用。
 
-> 这些文件按确认的方案**保持原样未改**，仅在此声明。Android 端唯一权威是 `README.md` 与 [AGENTS.md](AGENTS.md)。
 - 发布与更新：本仓库的 Release（`android-vX.Y.Z` 标签 + `update.json`）是唯一发布渠道。
-- 许可：[AGPL-3.0](LICENSE)；历史贡献者的署名保留在 git 记录与发布说明中。
+- 许可：[AGPL-3.0](LICENSE)。
+
+## 许可与来源
+
+本项目由 `xmz28/CarWithin` 的 Android 部分演化而来，独立维护：
+
+- 整体按 **AGPL-3.0-only** 分发（见 [LICENSE](LICENSE)）。`xmz28/CarWithin` 本身基于 `tds-car-kit`，上游及其依赖的 GPL-3.0-or-later 代码保留各自的许可。
+- **CarLife 实现**改编自 [OpenXPlay-Stream](https://github.com/OpenXPlay/OpenXPlay-Stream)（AGPL-3.0-only）。
+- **协议研究**参考了 [PlayPort](https://github.com/youcci/playport)、[DiPlay](https://github.com/shihabal3amri/DiPlay)、[xcertplay](https://github.com/shilapi/xcertplay)。
+- **Android 端第三方组件**（CarNine、KCP、MoreLife、AndroidX/Compose 等）见 [android/THIRD_PARTY_NOTICES.md](android/THIRD_PARTY_NOTICES.md)；打包进 APK 的许可文本在 `android/app/src/main/assets/licenses/`。
+- 历史上的 `BigInt`（MIT）等 iOS 依赖已随 iOS 代码移除，不再随本项目分发。
+- 本项目为独立项目，与 Apple 无官方关联。
+- 原版权声明：Copyright © 2026 xmz28；本仓库的修改部分同样保留上游署名。
 
 ## 文档索引
 
@@ -147,4 +158,4 @@ gradle :app:testDebugUnitTest :app:assembleDebug --offline `
 | MoreLife 外围能力移植的来龙去脉（音频/扫码/多车/诊断/更新） | [docs/android-morelife-port.md](docs/android-morelife-port.md) |
 | 从 PCAP 到结论的完整证据链 | [docs/凯越450RR曼岛II-协议分析与实现.md](docs/凯越450RR曼岛II-协议分析与实现.md) |
 | 改代码前该先定位在哪一段 | [AGENTS.md](AGENTS.md) |
-| 版本号递增与发布规则 | [UPDATE-PROTOCOL.md](UPDATE-PROTOCOL.md) |
+| 版本号递增与发布规则 | [AGENTS.md](AGENTS.md) 5.1 节 |

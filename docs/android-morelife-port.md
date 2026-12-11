@@ -135,4 +135,4 @@
 - 高风险目录（`vendor/carlife/`、`TailingConnection`、`TailingProtocol`、`MirrorSession`、
   `DeviceCatalog`、`ProjectionService`）的改动完成后走 `oil-code-review` 深审。
 - 新代码文件 < 400 行；`MainActivity.kt` 等存量文件不因新功能继续膨胀（阶段 A 先腾空间）。
-- 版本号：阶段 B 完成可发 `1.2.0 (6)`；此后按 `UPDATE-PROTOCOL.md` 递增，不覆盖已公开版本。
+- 版本号：阶段 B 完成可发 `1.2.0 (6)`；此后构建号全局递增（登记在 `android/version-history.json`，`checkVersionBump` 会拦截重复），不覆盖已公开版本。
