@@ -1,22 +1,23 @@
 # AGENTS.md
 
-> 本仓库是 [xmz28/CarWithin](https://github.com/xmz28/CarWithin) 的**个人 Android 分支**，只做一件事：
+> 本仓库是**独立的 Android 投屏项目**（自 `xmz28/CarWithin` 的 Android 部分演化而来，已不再同步上游），只做一件事：
 > 把本机 CarLife 画面投到车上仪表，并回传仪表触摸。
 >
 > 本文件是**任务路由入口**，不是规范全文。按下面的表找到该读的那一篇，不要在这里重复抄写细则。
-> 本文件由本分支新增；`UPDATE-PROTOCOL.md:3` 早已引用它。上游若新增同名文件，合并时以本分支为准并人工并档。
 
 ## 1. 目录与构建归属
 
 | 路径 | 是什么 | 参与 Android 构建 |
 | --- | --- | --- |
-| `android/` | **本分支唯一的实现**；Gradle 工程根就在这一层 | ✅ |
+| `android/` | **本项目唯一的实现**；Gradle 工程根就在这一层 | ✅ |
 | `android/app/src/main/java/com/example/carwithin/` | 主源码（Kotlin + Java 混编） | ✅ |
 | `android/app/src/main/java/com/example/carwithin/vendor/carlife/` | CarLife 七通道协议收发 | ✅ |
 | `android/app/src/test/java/com/example/carwithin/` | JVM 单元测试，21 个类 / 206 条 | ✅ |
-| `App/`、`Sources/`、`Tools/`、`Tests/` | 上游 iOS 代码，只为跟进上游而保留 | ❌ |
-| `docs/` | 车型协议适配记录（中文，本分支产出） | ❌ |
-| `README.md` | 本分支现状的唯一权威描述 | — |
+| `docs/` | 车型协议适配记录（中文，本项目产出） | ❌ |
+| `docs/tools/` | Android 发布与清单生成脚本 | ❌ |
+| `README.md` | 本项目现状的唯一权威描述 | — |
+
+> 上游的 iOS 代码（`App/`、`Sources/`、`Tools/`、`Tests/`、`Legacy62Original/`、`TDSCarKit.xcodeproj/`、`ThirdParty/`、`LICENSES/`）已于 2026-12 移除，只在 git 历史里存在。
 
 ## 2. 按任务找文档
 
@@ -26,20 +27,20 @@
 | 查某个 PR 或某轮改动当时怎么做的 | `docs/archive/车型适配整合.md`（过程流水，42 KB，按需再翻） |
 | 搞清 PXC 线格式与帧封装 | `docs/凯越450RR曼岛II-协议分析与实现.md`（唯一从 PCAP 到结论的完整证据链） |
 | 实车验收怎么测 | `docs/凯越450RR曼岛II-测试与交付.md` 的 6 步复测清单 |
-| 版本号递增与发布规则 | `UPDATE-PROTOCOL.md` |
-| 从源码构建 | `SOURCE-BUILD.md`（注意其中版本号已过期，见第 5 节） |
+| 版本号递增与发布规则 | 本文件 5.1 节 + `android/version-history.json`（`UPDATE-PROTOCOL.md` 是上游遗留的 iOS 协议，不适用） |
+| 从源码构建 | 本文件第 6 节（`SOURCE-BUILD.md` 是上游遗留文档，版本号已过期） |
 | 触摸 / 视频时间线问题 | 本文件第 4 节的链路速查，再进代码 |
 
 ## 3. 红线
 
-1. **绝不修改 `App/`、`Sources/`、`Tools/`、`Tests/`。** 它们是上游 iOS 代码、不参与构建；改了会在 `git merge origin/main` 时制造冲突。确需改动时先在提交信息里写明理由。
-2. **两个远端分工明确**：`origin` = 上游 `xmz28/CarWithin`，**不推**；`mine` = 自己的 fork `303528084/CarWithin-CFMOTO62`，是发布远端。日常直接在 `main` 提交，靠 `git push mine main` 发布。
-3. **已公开的版本不覆盖、不回退、不归零。** 构建号全局递增；同一轮发布重打包或重试上传不重复递增。
-4. **新车型一律「新增独立 Profile + 独立连接类」，绝不改动旧编号的字节行为。** 旧实现用快照哈希守护（`Tools/verify_legacy62.py` 是范例）。
-5. **未实车验证的能力，菜单文案必须带「（实验）」后缀**，验证通过后才去掉。
-6. **只读设备**：不写 BMS 配置。**不复制他人身份材料**（phoneUUID / 公钥 / 签名 / 图片字体），一律用本机生成的 RSA 身份。
-7. **不要把「菜单能渲染」当成「兼容性已验证」。** 未实车跑过就不写「已支持」。
-8. **gitignore 的本地配置不当垃圾删。** `android/local.properties`（`sdk.dir`）不进 git，删了工作区 `git status` 照样干净，但构建会失去 SDK 路径。清理临时 worktree / 批量删文件前，先确认路径不是仓库工作树本身（见第 6 节的「临时 worktree 纪律」）。
+1. **只保留单一远端 `mine`**（`303528084/CarWithin-CFMOTO62`，发布远端）。上游 `origin` 已移除且不再恢复；**不要**重新添加 `xmz28/CarWithin` 的 remote，也不要执行 `git merge origin/main`。日常直接在 `main` 提交，靠 `git push mine main` 发布。
+2. **已公开的版本不覆盖、不回退、不归零。** 构建号全局递增（`android/version-history.json` 登记，`checkVersionBump` 在 `preBuild` 拦截）；同一轮发布重打包或重试上传不重复递增。
+3. **新车型一律「新增独立 Profile + 独立连接类」，绝不改动旧编号的字节行为。** 旧实现用快照哈希守护（历史 `Tools/verify_legacy62.py`，随 iOS 代码移除，可从 git 历史取回）。
+4. **未实车验证的能力，菜单文案必须带「（实验）」后缀**，验证通过后才去掉。
+5. **只读设备**：不写 BMS 配置。**不复制他人身份材料**（phoneUUID / 公钥 / 签名 / 图片字体），一律用本机生成的 RSA 身份。
+6. **不要把「菜单能渲染」当成「兼容性已验证」。** 未实车跑过就不写「已支持」。
+7. **gitignore 的本地配置不当垃圾删。** `android/local.properties`（`sdk.dir`）不进 git，删了工作区 `git status` 照样干净，但构建会失去 SDK 路径。清理临时 worktree / 批量删文件前，先确认路径不是仓库工作树本身（见第 6 节的「临时 worktree 纪律」）。
+8. **上游遗留文档不要当权威看。** `README.en.md`、`README.zh-CN.md`、`SOURCE-BUILD.md`、`UPDATE-PROTOCOL.md`、`HTTPS-SETUP.md`、`THIRD_PARTY_NOTICES.txt`、`android/README*.md` 都是上游留下的、描述已移除的 iOS 部分；本项目以 `README.md` 与本文件为准。
 
 ## 4. 链路速查（改代码前先定位在这条链的哪一段）
 
@@ -70,7 +71,16 @@
 | `README.md`「PXC / EasyConn」 | 像两套协议 | `EasyConn` 只是 Wi-Fi Direct 设备名匹配前缀（`DeviceCatalog.java:16`），不是协议 |
 | `DeviceCatalog.java:19` | — | 春风设备名用宽松正则匹配，注释自己标注「待实车确认后收紧」，**至今未收紧** |
 
-以上除 `README.md` 属本分支外，其余均为上游文件，**不在本分支修改**；修 `README.md` 的 compileSdk 数字属于本分支范围内可做项。
+上述漂移里，`README.md` 属本项目文件；`SOURCE-BUILD.md`、`UPDATE-PROTOCOL.md`、`android/README*.md` 等是**上游遗留文档**，描述的是已移除的 iOS 部分，不要据此操作，也不要为了「修漂移」去改它们。
+
+## 5.1 发布流程（Android）
+
+1. 改 `android/app/build.gradle.kts` 的 `versionCode` / `versionName`，并在 `android/version-history.json` 追加一行（新版本号 → 新构建号）。
+2. 门禁：`gradle :app:testDebugUnitTest :app:assembleDebug --offline ...`。
+3. `gradle :app:assembleRelease -x lintVitalRelease` 出未签名包；用 `apksigner` 加 debug keystore 签名（当前对外包即为 debug 签名）。
+4. `python docs/tools/make_android_update.py --apk <已签名APK> --version X.Y.Z --build N --out update.json`。
+5. 用 `docs/tools/android_release.py`（或 REST API）把 **APK 与 update.json 上传到同一个 `android-vX.Y.Z` Release**；上传后必须校验 `size` 与 `sha256` 与本地一致。
+6. 回验：从 Release 下载清单，核对 `browser_download_url` 与 App 期望一致、清单 sha256 与该 APK 附件 digest 一致。
 
 ## 6. 环境前置（换机器必看）
 
@@ -101,12 +111,11 @@ Set-Location D:\AI\cfmotuo\CarWithin\android # 工程根是 android/，不是仓
 
 ## 开发约定（oil-dev）
 
-> `文件上限 1300` 是**棘轮**，不是目标。上限只约束 `android/`：现状最差的是 `vendor/carlife/CarLifeLink.java`（1232）、`ProjectionService.kt`（1166）、`MainActivity.kt`（1090），都在这条线之下，规则只负责拦住「继续膨胀」。**新建文件仍应控制在 400 行内**；存量巨型文件只在被大改时顺势拆分，不单独开拆分的活。`App/`、`Sources/`、`Tools/`、`Tests/` 属禁改区，其中存量超大文件（如 `App/ReceiverViewController.swift` 4173 行）**不计入**这条上限。
+> `文件上限 1300` 是**棘轮**，不是目标。上限只约束 `android/`：现状最差的是 `vendor/carlife/CarLifeLink.java`（1232）、`ProjectionService.kt`（1166）、`MainActivity.kt`（1090），都在这条线之下，规则只负责拦住「继续膨胀」。**新建文件仍应控制在 400 行内**；存量巨型文件只在被大改时顺势拆分，不单独开拆分的活。上游 iOS 代码已移除，没有「禁改区」了；但 `docs/tools/` 里的发布脚本改动需同步 `README.md` 的发布说明。
 
 - 快测：`gradle :app:testDebugUnitTest --tests "com.example.carwithin.{target}" --offline -Porg.gradle.java.installations.paths=D:/tools/jdk-21 -Pandroid.overridePathCheck=true`
 - 门禁：`gradle :app:testDebugUnitTest :app:assembleDebug --offline -Porg.gradle.java.installations.paths=D:/tools/jdk-21 -Pandroid.overridePathCheck=true`
 - 高风险：`android/app/src/main/java/com/example/carwithin/vendor/carlife/`、`android/app/src/main/java/com/example/carwithin/TailingConnection.java`、`android/app/src/main/java/com/example/carwithin/TailingProtocol.java`、`android/app/src/main/java/com/example/carwithin/MirrorSession.java`、`android/app/src/main/java/com/example/carwithin/DeviceCatalog.java`、`android/app/src/main/java/com/example/carwithin/ProjectionService.kt`
-- 禁改：`App/`、`Sources/`、`Tools/`、`Tests/`
 - 重构建：`android/**/build.gradle.kts`、`android/gradle/`、`android/gradle.properties`
 - 文件上限：`1300`
 - 耗时实测：快测 3.9s、门禁 2.8s（暖缓存）；冷构建另计

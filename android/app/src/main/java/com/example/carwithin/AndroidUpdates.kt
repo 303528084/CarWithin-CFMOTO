@@ -11,8 +11,8 @@ import javax.net.ssl.HttpsURLConnection
 
 internal object AndroidUpdates {
     /**
-     * 本分支发布仓库（`mine` 远端）。上游 `xmz28/CarWithin` 只发 iOS 清单，Android 包在这里，
-     * 所以更新检查必须指自己，否则永远查不到可装的 Android 版本。
+     * 本项目唯一的发布仓库。Android 包挂在 `android-vX.Y.Z` 标签下，清单随包一起上传，
+     * 所以更新检查必须指这里，否则永远查不到可装的版本。
      *
      * 注意：「检查更新」会**真的**去这个仓库找 Release，并按清单安装对应的 APK。
      * 仓库里没有带清单的 `android-vX.Y.Z` 发布时，界面只会显示「尚无 Android 发布」，不会误装。
@@ -20,7 +20,7 @@ internal object AndroidUpdates {
     const val REPO = "https://github.com/303528084/CarWithin-CFMOTO62"
     private const val API = "https://api.github.com/repos/303528084/CarWithin-CFMOTO62/releases"
 
-    /** 清单名：优先新名，兼容上游/旧包的两种命名。 */
+    /** 清单名：优先新名，兼容旧包留下的两种命名。 */
     private val MANIFESTS = listOf("update.json", "android-update.json")
     private const val DAY = 24 * 60 * 60 * 1000L
     private const val RETRY = 15 * 60 * 1000L

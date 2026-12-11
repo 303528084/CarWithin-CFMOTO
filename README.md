@@ -3,20 +3,22 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/303528084/CarWithin-CFMOTO62/releases/download/android-v1.1.1/CarWithin-android-1.1.1.apk"><b>下载 1.1.1 APK</b></a>
+  <a href="https://github.com/303528084/CarWithin-CFMOTO62/releases/download/android-v1.1.3/CarWithin-android-1.1.3.apk"><b>下载 1.1.3 APK</b></a>
   ·
-  <a href="https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.1">发布说明</a>
+  <a href="https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.3">发布说明</a>
   ·
-  <a href="https://github.com/xmz28/CarWithin">上游项目</a>
+  <a href="https://github.com/303528084/CarWithin-CFMOTO62">项目仓库</a>
 </p>
 
 ## 这是什么
 
-这是 [xmz28/CarWithin](https://github.com/xmz28/CarWithin) 的个人 Android 分支，只服务一种配置：
+CarWithin CFMOTO62 是一个**独立的 Android 投屏应用**，只服务一种配置：
 
 **红米手机 + 小米 CarWith（百度 CarLife 组件）→ 春风 CFMOTO 6.2 寸仪表。**
 
-手机在这个组合里当车机用：CarWithin 从本机 CarLife 取画面，重编码成 H.264 推给仪表；仪表上的触摸事件再原路送回 CarLife。上游是 iOS（iPhone + CarPlay）项目，这个分支只做安卓侧，改动都落在 `android/`。
+手机在这个组合里当车机用：CarWithin 从本机 CarLife 取画面，重编码成 H.264 推给仪表；仪表上的触摸事件再原路送回 CarLife。
+
+> 历史说明：本项目源自 `xmz28/CarWithin` 的 Android 部分。自本项目起已**不再同步上游**，`App/`、`Sources/`、`Tools/`、`Tests/` 等 iOS 代码已于 2026-12 移除，仓库只保留 Android 端实现（`android/`）与文档（`docs/`）。历史提交仍保留在 git 记录中。
 
 ## 先判断能不能用
 
@@ -24,9 +26,9 @@
 | --- | --- |
 | 红米 + 春风 6.2 寸 | ✅ 实车验证过：出图、触摸都能用 |
 | 其他 Android 手机 | ⚠️ 代码是通用的，但小米那三项放行和 CarWith 版本要自己试 |
-| 九号 / 台铃 / 极核等车型 | ⚠️ 用的是上游的车型配置，我这边没有这些车，没验证过 |
-| 已装上游官方版 | ⚠️ 签名不同，不能覆盖安装，要先卸载官方版 |
-| iOS / CarPlay | ❌ 这个分支没有 iOS，请用上游 |
+| 九号 / 台铃 / 极核等车型 | ⚠️ 沿用历史车型配置，未验证 |
+| 已装 1.1.0 / 1.1.1 | ⚠️ 签名不同，不能覆盖安装，要先卸载 |
+| iOS / CarPlay | ❌ 本项目只有 Android 端 |
 
 > 实车环境：Redmi 23113RKC6C（HyperOS）、春风 CFMOTO 6.2 寸（原生 1025×515）。车联组件是小米 CarWith（`com.miui.carlink`）和百度 CarLife（`com.baidu.carlife.xiaomi`）。
 
@@ -42,7 +44,7 @@
 
 ## 装完先做四步
 
-1. **装 APK** — 下载 [CarWithin-android-1.1.1.apk](https://github.com/303528084/CarWithin-CFMOTO62/releases/download/android-v1.1.1/CarWithin-android-1.1.1.apk)（debug 签名的自用包）。如果之前装的是上游官方版，要先卸载再装。
+1. **装 APK** — 下载 [CarWithin-android-1.1.3.apk](https://github.com/303528084/CarWithin-CFMOTO62/releases/download/android-v1.1.3/CarWithin-android-1.1.3.apk)（debug 签名的自用包）。如果之前装的是 1.1.0 / 1.1.1，要先卸载再装（签名不同）。
 
 2. **给小米放行三项** — 设置 → 应用管理 → CarWithin：打开 **后台弹出界面**，**省电策略** 改为 **无限制**，再打开 **允许自启动**。不做这三项，锁屏后进程会被冻结、拉起 CarWith 也会被静默拦掉，而且只能在系统设置里手动改。
 
@@ -110,16 +112,17 @@ gradle :app:testDebugUnitTest :app:assembleDebug --offline `
 
 | 版本 | 状态 |
 | --- | --- |
+| [`v1.1.3`](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.3) | ✅ 当前版本（versionCode 6）：浅色界面重构（v4「晨雾」）、音频回手机、扫码连车与热点自动加入、多车配置、诊断报告、应用内更新。相对 1.1.2 仅修正构建号（1.1.2 与 1.1.1 同为 5，导致更新提示失效） |
 | [`v1.1.1`](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.1) | ✅ 已发布（versionCode 4）：触摸滑动改为合并队列末尾的 MOVE、新增本机解码延迟自测、心跳里多了三个数、春风 `【D1】` 逐帧请求日志 |
-| 1.1.2（HEAD） | ⏳ 还没发版（versionCode 5）：相对 1.1.1 只动了图标——自己画的「环形仪表」，CFMOTO 绿松石配近黑，含 Android 13 的单色层 |
 
-## 与上游的关系
+## 项目边界
 
-- 上游是 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（iOS 应用 + 官方 Android 版）。这个分支不修改上游的任何文件。
-- `App/`、`Sources/`、`Tools/`、`Tests/` 都是上游的 iOS 代码，不参与 Android 构建，保留它们只是为了跟进上游。
-- 定期 `git merge origin/main` 跟进上游的 iOS 改动；合并之后 Android 构建产物字节不变，两边互不干扰。
-- 仓库里的 `README.en.md`、`README.zh-CN.md`、`android/README.md` 都是上游的说明，对这个分支不适用，情况以本文件为准。
-- 许可：[AGPL-3.0](LICENSE)，上游和各位贡献者的署名都保留。
+本项目已**独立维护，不再同步上游**：
+
+- 仓库只包含 Android 端实现（`android/`）与文档（`docs/`）；上游的 iOS 代码（`App/`、`Sources/`、`Tools/`、`Tests/`、`Legacy62Original/` 等）已于 2026-12 移除，需要时可从 git 历史找回。
+- 下面这些文件是**上游遗留文档**，内容针对已移除的 iOS 部分，**不适用于本项目**，仅供历史参考：`README.en.md`、`README.zh-CN.md`、`SOURCE-BUILD.md`、`UPDATE-PROTOCOL.md`、`HTTPS-SETUP.md`、`THIRD_PARTY_NOTICES.txt`、`android/README.md`、`android/README.en.md`。本项目的权威说明以本文件与 [AGENTS.md](AGENTS.md) 为准。
+- 发布与更新：本仓库的 Release（`android-vX.Y.Z` 标签 + `update.json`）是唯一发布渠道。
+- 许可：[AGPL-3.0](LICENSE)；历史贡献者的署名保留在 git 记录与发布说明中。
 
 ## 文档索引
 
