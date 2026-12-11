@@ -13,6 +13,9 @@ internal object AndroidUpdates {
     /**
      * 本分支发布仓库（`mine` 远端）。上游 `xmz28/CarWithin` 只发 iOS 清单，Android 包在这里，
      * 所以更新检查必须指自己，否则永远查不到可装的 Android 版本。
+     *
+     * 注意：「检查更新」会**真的**去这个仓库找 Release，并按清单安装对应的 APK。
+     * 仓库里没有带清单的 `android-vX.Y.Z` 发布时，界面只会显示「尚无 Android 发布」，不会误装。
      */
     const val REPO = "https://github.com/303528084/CarWithin-CFMOTO62"
     private const val API = "https://api.github.com/repos/303528084/CarWithin-CFMOTO62/releases"
