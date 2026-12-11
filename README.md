@@ -132,8 +132,7 @@ gradle :app:testDebugUnitTest :app:assembleDebug --offline `
 | `UPDATE-PROTOCOL.md` | **iOS** 更新协议（`ios-update.json`、`CFBundleVersion`） | 与 Android 应用内更新无关，本项目规则见 [AGENTS.md](AGENTS.md) 5.1 节 |
 | `HTTPS-SETUP.md` | iPhone「HTTPS 设置」页说明 | 该设置项随 iOS 代码移除，Android 端无此功能 |
 | `THIRD_PARTY_NOTICES.txt` | 上游 iOS 第三方声明（MFiSAP/Pairing/TailingConnection 等） | 对应 iOS 代码已移除、不再随本项目分发；Android 端声明见 [android/THIRD_PARTY_NOTICES.md](android/THIRD_PARTY_NOTICES.md) |
-
-`README.zh-CN.md` 只有一行跳转（→ `README.md`），保留无副作用。
+| `README.zh-CN.md` | 只有一行跳转（→ `README.md`） | 纯冗余，本项目 README 本身即为中文，无需跳转 |
 
 - 发布与更新：本仓库的 Release（`android-vX.Y.Z` 标签 + `update.json`）是唯一发布渠道。
 - 许可：[AGPL-3.0](LICENSE)。
