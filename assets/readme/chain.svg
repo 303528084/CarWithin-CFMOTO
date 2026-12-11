@@ -1,113 +1,112 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="460" viewBox="0 0 1200 460" role="img" aria-labelledby="chainTitle chainDesc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
-  <title id="chainTitle">链路：小米 CarWith 画面经 CarWithin 重编码推到仪表 10920，仪表触摸回传到 CarLife 9340</title>
-  <desc id="chainDesc">三列结构。手机侧是小米 CarWith 与百度 CarLife 组件的七条本地通道；CarWithin 依次做预览解码、MediaCodec 重编码 H.264、sendAvc 推流；仪表侧是 10930 探测与 10920、10921、10922 视频控制端口。青色箭头向右是画面，灰色虚线箭头向左是触摸回传。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="470" viewBox="0 0 1200 470" role="img" aria-labelledby="chainTitle chainDesc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <title id="chainTitle">链路：小米 CarWith 的画面经 CarWithin 重编码推到仪表 10920，仪表触摸回传到 CarLife 9340</title>
+  <desc id="chainDesc">三列结构。左列是手机上的小米 CarWith 与百度 CarLife 组件，七条本地通道 CMD 7240、VIDEO 8240、MEDIA 9240、TTS 9241、VR 9242、TOUCH 9340、DATA 9440，全在本机 127.0.0.1。中列是 CarWithin 的前台服务：预览解码、MediaCodec 重编码为 1024×516 的 H.264、sendAvc 推流。右列是春风 6.2 寸仪表，10930 用于探测，10920 走视频且每帧一次 114 请求，10921 与 10922 是控制面。青色实线箭头向右表示画面，灰绿虚线箭头向左表示触摸回传。</desc>
 
   <defs>
     <style>
       .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
       .mono { font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, 'PingFang SC', 'Microsoft YaHei', monospace; }
     </style>
+    <marker id="arrowCyan" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M0 0 L12 6 L0 12 z" fill="#34D9A8"/>
+    </marker>
+    <marker id="arrowMuted" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M0 0 L12 6 L0 12 z" fill="#93A79C"/>
+    </marker>
   </defs>
 
-  <rect width="1200" height="460" rx="24" fill="#060C0F"/>
-  <text class="mono" x="56" y="58" font-size="16" letter-spacing="1.4" fill="#66797E">SIGNAL PATH</text>
+  <rect width="1200" height="470" rx="26" fill="#F3F5F3"/>
+
+  <text class="mono" x="56" y="60" font-size="18" letter-spacing="1.6" fill="#6B7A72">SIGNAL PATH · 画面下行，触摸上行</text>
 
   <!-- 列 1：手机 -->
   <g id="column-phone">
-    <rect x="56" y="88" width="252" height="300" rx="16" fill="#0A1216" stroke="#1B2A2E" stroke-width="1.5"/>
-    <text class="mono" x="76" y="122" font-size="16" letter-spacing="1.2" fill="#66797E">01 · 手机</text>
-    <text class="sans" x="76" y="154" font-size="19" font-weight="600" fill="#EDF4F4">小米 CarWith</text>
-    <text class="sans" x="76" y="178" font-size="16" fill="#7E9195">百度 CarLife 组件</text>
-    <line x1="76" y1="194" x2="288" y2="194" stroke="#1B2A2E" stroke-width="1.5"/>
+    <rect x="56" y="92" width="290" height="300" rx="18" fill="#FFFFFF" stroke="#12211C" stroke-opacity="0.10" stroke-width="1.5"/>
+    <text class="mono" x="80" y="128" font-size="17" letter-spacing="1.2" fill="#7C8798">01 · 手机</text>
+    <text class="sans" x="80" y="164" font-size="22" font-weight="600" fill="#12211C">小米 CarWith</text>
+    <text class="sans" x="80" y="190" font-size="18" fill="#6B7A72">百度 CarLife 组件</text>
+    <line x1="80" y1="208" x2="322" y2="208" stroke="#12211C" stroke-opacity="0.10" stroke-width="1.5"/>
 
-    <text class="sans" x="76" y="228" font-size="17" fill="#C6D4D6">视频</text>
-    <text class="mono" x="288" y="228" font-size="17" fill="#EDF4F4" text-anchor="end">8240</text>
+    <text class="mono" x="80" y="240" font-size="18" fill="#46564F">7240 · 8240</text>
+    <text class="sans" x="322" y="240" font-size="18" fill="#6B7A72" text-anchor="end">指令 · 视频</text>
 
-    <text class="sans" x="76" y="262" font-size="17" fill="#C6D4D6">媒体 · TTS</text>
-    <text class="mono" x="288" y="262" font-size="17" fill="#EDF4F4" text-anchor="end">9240 9241</text>
+    <text class="mono" x="80" y="274" font-size="18" fill="#46564F">9240–9242</text>
+    <text class="sans" x="322" y="274" font-size="18" fill="#6B7A72" text-anchor="end">媒体 · TTS · VR</text>
 
-    <text class="sans" x="76" y="296" font-size="17" fill="#C6D4D6">触摸</text>
-    <text class="mono" x="288" y="296" font-size="17" fill="#EDF4F4" text-anchor="end">9340</text>
+    <text class="mono" x="80" y="308" font-size="18" fill="#0B7A5C">9340 · 9440</text>
+    <text class="sans" x="322" y="308" font-size="18" fill="#6B7A72" text-anchor="end">触摸 · 数据</text>
 
-    <text class="sans" x="76" y="352" font-size="16" fill="#66797E">七通道全在本机</text>
-    <text class="mono" x="76" y="374" font-size="16" fill="#66797E">127.0.0.1</text>
+    <text class="sans" x="80" y="356" font-size="18" fill="#6B7A72">七通道全在本机</text>
+    <text class="mono" x="80" y="380" font-size="18" fill="#46564F">127.0.0.1</text>
   </g>
 
   <!-- 列 2：CarWithin -->
   <g id="column-app">
-    <rect x="452" y="88" width="296" height="300" rx="16" fill="#0A1216" stroke="#1B2A2E" stroke-width="1.5"/>
-    <text class="mono" x="472" y="122" font-size="16" letter-spacing="1.2" fill="#66797E">02 · CarWithin</text>
-    <text class="sans" x="472" y="154" font-size="19" font-weight="600" fill="#EDF4F4">Android 前台服务</text>
-    <text class="sans" x="472" y="178" font-size="16" fill="#7E9195">会话期间持 CPU + Wi-Fi 锁</text>
-    <line x1="472" y1="194" x2="728" y2="194" stroke="#1B2A2E" stroke-width="1.5"/>
+    <rect x="452" y="92" width="296" height="300" rx="18" fill="#FFFFFF" stroke="#00A87E" stroke-opacity="0.35" stroke-width="1.5"/>
+    <text class="mono" x="476" y="128" font-size="17" letter-spacing="1.2" fill="#0B7A5C">02 · CarWithin</text>
+    <text class="sans" x="476" y="164" font-size="22" font-weight="600" fill="#12211C">Android 前台服务</text>
+    <text class="sans" x="476" y="190" font-size="18" fill="#6B7A72">会话期间持 CPU + Wi-Fi 锁</text>
+    <line x1="476" y1="208" x2="724" y2="208" stroke="#12211C" stroke-opacity="0.10" stroke-width="1.5"/>
 
     <g id="step-decode">
-      <rect x="472" y="208" width="256" height="52" rx="10" fill="#0D181C" stroke="#22333A" stroke-width="1.5"/>
-      <text class="sans" x="490" y="231" font-size="17" fill="#EDF4F4">预览解码</text>
-      <text class="mono" x="490" y="250" font-size="16" fill="#7E9195">SurfaceAvcDecoder</text>
+      <rect x="476" y="226" width="248" height="54" rx="12" fill="#F3FAF6" stroke="#00A87E" stroke-opacity="0.22" stroke-width="1.5"/>
+      <text class="sans" x="494" y="250" font-size="19" fill="#12211C">预览解码</text>
+      <text class="mono" x="494" y="270" font-size="16" fill="#7C8798">SurfaceAvcDecoder</text>
     </g>
 
     <g id="step-reencode">
-      <rect x="472" y="268" width="256" height="52" rx="10" fill="#0D181C" stroke="#22333A" stroke-width="1.5"/>
-      <text class="sans" x="490" y="291" font-size="17" fill="#EDF4F4">重编码</text>
-      <text class="mono" x="490" y="310" font-size="16" fill="#46EBDF">MediaCodec · 1024×516</text>
+      <rect x="476" y="290" width="248" height="54" rx="12" fill="#F3FAF6" stroke="#00A87E" stroke-opacity="0.22" stroke-width="1.5"/>
+      <text class="sans" x="494" y="314" font-size="19" fill="#12211C">重编码</text>
+      <text class="mono" x="494" y="334" font-size="16" fill="#0B7A5C">MediaCodec 1024×516</text>
     </g>
 
     <g id="step-send">
-      <rect x="472" y="328" width="256" height="52" rx="10" fill="#0D181C" stroke="#22333A" stroke-width="1.5"/>
-      <text class="sans" x="490" y="351" font-size="17" fill="#EDF4F4">推流</text>
-      <text class="mono" x="490" y="370" font-size="16" fill="#7E9195">sendAvc → 10920</text>
+      <rect x="476" y="354" width="248" height="54" rx="12" fill="#F3FAF6" stroke="#00A87E" stroke-opacity="0.22" stroke-width="1.5"/>
+      <text class="sans" x="494" y="378" font-size="19" fill="#12211C">推流</text>
+      <text class="mono" x="494" y="398" font-size="16" fill="#7C8798">sendAvc → 10920</text>
     </g>
   </g>
 
   <!-- 列 3：仪表 -->
   <g id="column-cluster">
-    <rect x="892" y="88" width="252" height="300" rx="16" fill="#0A1216" stroke="#1B2A2E" stroke-width="1.5"/>
-    <text class="mono" x="912" y="122" font-size="16" letter-spacing="1.2" fill="#66797E">03 · 仪表</text>
-    <text class="sans" x="912" y="154" font-size="19" font-weight="600" fill="#EDF4F4">春风 CFMOTO 6.2 寸</text>
-    <text class="sans" x="912" y="178" font-size="16" fill="#7E9195">原生面板 1025 × 515</text>
-    <line x1="912" y1="194" x2="1124" y2="194" stroke="#1B2A2E" stroke-width="1.5"/>
+    <rect x="854" y="92" width="290" height="300" rx="18" fill="#FFFFFF" stroke="#12211C" stroke-opacity="0.10" stroke-width="1.5"/>
+    <text class="mono" x="878" y="128" font-size="17" letter-spacing="1.2" fill="#7C8798">03 · 仪表</text>
+    <text class="sans" x="878" y="164" font-size="22" font-weight="600" fill="#12211C">春风 6.2 寸</text>
+    <text class="sans" x="878" y="190" font-size="18" fill="#6B7A72">原生面板 1025 × 515</text>
+    <line x1="878" y1="208" x2="1120" y2="208" stroke="#12211C" stroke-opacity="0.10" stroke-width="1.5"/>
 
-    <text class="mono" x="912" y="228" font-size="17" fill="#EDF4F4">10930</text>
-    <text class="sans" x="1124" y="228" font-size="17" fill="#C6D4D6" text-anchor="end">探测</text>
+    <text class="mono" x="878" y="240" font-size="18" fill="#46564F">10930</text>
+    <text class="sans" x="1120" y="240" font-size="18" fill="#6B7A72" text-anchor="end">探测</text>
 
-    <text class="mono" x="912" y="262" font-size="17" fill="#46EBDF">10920</text>
-    <text class="sans" x="1124" y="262" font-size="17" fill="#C6D4D6" text-anchor="end">视频</text>
+    <text class="mono" x="878" y="274" font-size="18" font-weight="700" fill="#0B7A5C">10920</text>
+    <text class="sans" x="1120" y="274" font-size="18" fill="#6B7A72" text-anchor="end">视频</text>
 
-    <text class="mono" x="912" y="296" font-size="17" fill="#EDF4F4">10921</text>
-    <text class="sans" x="1124" y="296" font-size="17" fill="#C6D4D6" text-anchor="end">控制</text>
+    <text class="mono" x="878" y="308" font-size="18" fill="#46564F">10921 · 10922</text>
+    <text class="sans" x="1120" y="308" font-size="18" fill="#6B7A72" text-anchor="end">控制</text>
 
-    <text class="mono" x="912" y="330" font-size="17" fill="#EDF4F4">10922</text>
-    <text class="sans" x="1124" y="330" font-size="17" fill="#C6D4D6" text-anchor="end">控制</text>
-
-    <text class="sans" x="912" y="374" font-size="16" fill="#66797E">每帧一次 114 请求</text>
+    <text class="sans" x="878" y="380" font-size="18" fill="#6B7A72">每帧一次 114 请求</text>
   </g>
 
   <!-- 画面：向右 -->
   <g id="flow-video">
-    <line x1="310" y1="232" x2="438" y2="232" stroke="#46EBDF" stroke-width="2.5"/>
-    <path d="M452 232 L436 225 L436 239 Z" fill="#46EBDF"/>
-    <text class="mono" x="374" y="200" font-size="17" fill="#EDF4F4" text-anchor="middle">1024 × 576</text>
-    <text class="mono" x="374" y="220" font-size="16" fill="#66797E" text-anchor="middle">上限 20 / 30 fps</text>
+    <line x1="348" y1="240" x2="440" y2="240" stroke="#34D9A8" stroke-width="3" marker-end="url(#arrowCyan)"/>
+    <text class="mono" x="394" y="222" font-size="17" fill="#0B7A5C" text-anchor="middle">七通道</text>
 
-    <line x1="750" y1="232" x2="878" y2="232" stroke="#46EBDF" stroke-width="2.5"/>
-    <path d="M892 232 L876 225 L876 239 Z" fill="#46EBDF"/>
-    <text class="mono" x="820" y="200" font-size="17" fill="#46EBDF" text-anchor="middle">H.264</text>
-    <text class="mono" x="820" y="220" font-size="16" fill="#66797E" text-anchor="middle">1024 × 516</text>
+    <line x1="750" y1="240" x2="842" y2="240" stroke="#34D9A8" stroke-width="3" marker-end="url(#arrowCyan)"/>
+    <text class="mono" x="796" y="222" font-size="17" fill="#0B7A5C" text-anchor="middle">H.264</text>
   </g>
 
   <!-- 触摸：向左 -->
   <g id="flow-touch">
-    <line x1="890" y1="352" x2="762" y2="352" stroke="#93A7AA" stroke-width="2" stroke-dasharray="7 5"/>
-    <path d="M748 352 L764 345 L764 359 Z" fill="#93A7AA"/>
-    <text class="mono" x="820" y="378" font-size="16" fill="#93A7AA" text-anchor="middle">触摸回传 9340</text>
+    <line x1="852" y1="366" x2="762" y2="366" stroke="#93A79C" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#arrowMuted)"/>
+    <text class="mono" x="807" y="392" font-size="18" fill="#6B7A72" text-anchor="middle">9340</text>
   </g>
 
-  <!-- 方向图例 -->
+  <!-- 图例 -->
   <g id="legend">
-    <line x1="56" y1="428" x2="92" y2="428" stroke="#46EBDF" stroke-width="2.5"/>
-    <text class="sans" x="104" y="434" font-size="17" fill="#7E9195">画面</text>
-    <line x1="168" y1="428" x2="204" y2="428" stroke="#93A7AA" stroke-width="2" stroke-dasharray="7 5"/>
-    <text class="sans" x="216" y="434" font-size="17" fill="#7E9195">触摸</text>
+    <line x1="56" y1="436" x2="94" y2="436" stroke="#34D9A8" stroke-width="3"/>
+    <text class="sans" x="106" y="442" font-size="18" fill="#6B7A72">画面</text>
+    <line x1="170" y1="436" x2="208" y2="436" stroke="#93A79C" stroke-width="2.5" stroke-dasharray="8 6"/>
+    <text class="sans" x="220" y="442" font-size="18" fill="#6B7A72">触摸</text>
   </g>
 </svg>

@@ -1,49 +1,70 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="heroTitle heroDesc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
-  <title id="heroTitle">CarWithin：把手机的 CarLife 画面投到春风 CFMOTO 6.2 寸仪表</title>
-  <desc id="heroDesc">左侧是项目名与一句话说明；右侧是一台 6.2 寸仪表的示意，标注原生面板 1025×515、H.264 推流 1024×516、出帧约 20 fps，并用底边一条青色细线表示把 515 行补成 516 行偶数行。</desc>
+  <title id="heroTitle">CarWithin：把红米手机上的 CarLife 画面投到春风 CFMOTO 6.2 寸仪表</title>
+  <desc id="heroDesc">左侧是项目名与一句话价值说明，附实车确认状态。右侧是一块按真实比例绘制的 6.2 寸仪表屏示意：原生面板 1025×515，推流 H.264 1024×516，出帧约 20 fps；屏中央是应用同款的状态环，屏底一行读数。青色细线表示把 515 行补成 516 偶数行。</desc>
 
   <defs>
     <style>
       .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
       .mono { font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, 'PingFang SC', 'Microsoft YaHei', monospace; }
     </style>
+    <linearGradient id="ringGrad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#34D9A8"/>
+      <stop offset="1" stop-color="#0FA8C8"/>
+    </linearGradient>
+    <linearGradient id="screenGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#EAF0EB"/>
+      <stop offset="1" stop-color="#E1E9E4"/>
+    </linearGradient>
   </defs>
 
-  <rect width="1200" height="400" rx="24" fill="#060C0F"/>
+  <!-- 背景：晨雾绿灰，浅色，自带底色保证在 GitHub 明暗两种主题下都成立 -->
+  <rect width="1200" height="400" rx="26" fill="#F3F5F3"/>
 
-  <!-- 左：身份与一句话说明 -->
+  <!-- 左：身份 -->
   <g id="title-block" transform="translate(64 0)">
-    <text class="mono" x="0" y="86" font-size="18" letter-spacing="1.6" fill="#66797E">PERSONAL ANDROID FORK · 只做安卓侧</text>
+    <text class="mono" x="0" y="84" font-size="18" letter-spacing="1.6" fill="#6B7A72">ANDROID · CARLIFE → 摩托车仪表</text>
 
-    <text class="sans" x="0" y="178" font-size="74" font-weight="700" letter-spacing="-1.2" fill="#EDF4F4">CarWithin</text>
+    <text class="sans" x="0" y="172" font-size="76" font-weight="700" letter-spacing="-1.4" fill="#12211C">CarWithin</text>
 
-    <text class="sans" x="0" y="224" font-size="27" fill="#B9CBCE">红米手机 → 春风 CFMOTO 6.2 寸仪表</text>
+    <text class="sans" x="0" y="222" font-size="27" fill="#46564F">红米手机 → 春风 CFMOTO 6.2 寸仪表</text>
 
-    <text class="sans" x="0" y="276" font-size="24" fill="#D8E4E5">把手机的 CarLife 画面推到车上仪表，</text>
-    <text class="sans" x="0" y="308" font-size="24" fill="#D8E4E5">并用仪表上的触摸操作手机。</text>
+    <text class="sans" x="0" y="274" font-size="24" fill="#12211C">把手机的 CarLife 画面推到车上仪表，</text>
+    <text class="sans" x="0" y="306" font-size="24" fill="#12211C">并用仪表上的触摸操作手机。</text>
 
-    <text class="mono" x="0" y="358" font-size="17" fill="#66797E">实车确认 · Android 8.0+ · AGPL-3.0</text>
+    <g id="hero-status" transform="translate(0 344)">
+      <circle cx="6" cy="-5" r="5" fill="#00A87E"/>
+      <text class="sans" x="20" y="0" font-size="18" fill="#5A6B62">实车确认出图与触摸 · Android 8.0+ · 20 FPS</text>
+    </g>
   </g>
 
-  <!-- 右：目标面板的几何与真实规格 -->
-  <g id="cluster-geometry">
-    <rect x="668" y="88" width="464" height="257" rx="18" fill="#0E171B" stroke="#1B2A2E" stroke-width="1.5"/>
-    <rect x="692" y="112" width="416" height="209" rx="5" fill="#05090B" stroke="#24383F" stroke-width="1.5"/>
+  <!-- 右：真实仪表屏几何 -->
+  <g id="cluster-geometry" transform="translate(0 -14)">
+    <rect x="676" y="86" width="466" height="258" rx="18" fill="#E4EBE6" stroke="#12211C" stroke-opacity="0.16" stroke-width="1.5"/>
+    <rect x="700" y="110" width="418" height="210" rx="8" fill="url(#screenGrad)" stroke="#12211C" stroke-opacity="0.12" stroke-width="1.5"/>
 
-    <g id="cluster-specs">
-      <text class="sans" x="714" y="150" font-size="18" fill="#7E9195">原生面板</text>
-      <text class="mono" x="1086" y="150" font-size="21" fill="#EDF4F4" text-anchor="end">1025 × 515</text>
-
-      <text class="sans" x="714" y="186" font-size="18" fill="#7E9195">H.264 推流</text>
-      <text class="mono" x="1086" y="186" font-size="21" fill="#46EBDF" text-anchor="end">1024 × 516</text>
-
-      <text class="sans" x="714" y="222" font-size="18" fill="#7E9195">出帧</text>
-      <text class="mono" x="1086" y="222" font-size="21" fill="#EDF4F4" text-anchor="end">≈20 fps</text>
+    <!-- 屏内：应用同款状态环 -->
+    <g id="cluster-ring" transform="translate(842 196)">
+      <circle cx="0" cy="0" r="52" fill="none" stroke="#D5E0D9" stroke-width="7"/>
+      <circle cx="0" cy="0" r="52" fill="none" stroke="url(#ringGrad)" stroke-width="7"
+              stroke-dasharray="220 107" stroke-linecap="round" transform="rotate(-90)"/>
+      <text class="sans" x="0" y="-3" font-size="21" font-weight="600" fill="#12211C" text-anchor="middle">待机</text>
+      <text class="mono" x="0" y="16" font-size="11" letter-spacing="1.2" fill="#7C8798" text-anchor="middle">STANDBY</text>
     </g>
 
-    <text class="sans" x="714" y="292" font-size="17" fill="#7E9195">515 是奇数行，底边补一行凑成偶数</text>
+    <!-- 屏右：规格标注 -->
+    <g id="cluster-specs" transform="translate(916 140)">
+      <text class="sans" x="0" y="0" font-size="17" fill="#5A6B62">原生面板</text>
+      <text class="mono" x="184" y="0" font-size="18" fill="#12211C" text-anchor="end">1025 × 515</text>
 
-    <!-- 515 是奇数行：底边这一条就是补出来的那一行 -->
-    <rect x="714" y="312" width="372" height="5" rx="2.5" fill="#46EBDF"/>
+      <text class="sans" x="0" y="34" font-size="17" fill="#5A6B62">H.264 推流</text>
+      <text class="mono" x="184" y="34" font-size="18" fill="#0B7A5C" text-anchor="end">1024 × 516</text>
+
+      <text class="sans" x="0" y="68" font-size="17" fill="#5A6B62">出帧</text>
+      <text class="mono" x="184" y="68" font-size="18" fill="#12211C" text-anchor="end">≈ 20 fps</text>
+    </g>
+
+    <!-- 屏底：补偶数行的真实事实 -->
+    <text class="sans" x="716" y="302" font-size="17" fill="#7C8798">515 是奇数行，底边补一行凑成偶数</text>
+    <rect x="716" y="312" width="386" height="4" rx="2" fill="#34D9A8"/>
   </g>
 </svg>
