@@ -13,7 +13,7 @@
 | `android/` | **本分支唯一的实现**；Gradle 工程根就在这一层 | ✅ |
 | `android/app/src/main/java/com/example/carwithin/` | 主源码（Kotlin + Java 混编） | ✅ |
 | `android/app/src/main/java/com/example/carwithin/vendor/carlife/` | CarLife 七通道协议收发 | ✅ |
-| `android/app/src/test/java/com/example/carwithin/` | JVM 单元测试，17 个类 / 172 条 | ✅ |
+| `android/app/src/test/java/com/example/carwithin/` | JVM 单元测试，21 个类 / 206 条 | ✅ |
 | `App/`、`Sources/`、`Tools/`、`Tests/` | 上游 iOS 代码，只为跟进上游而保留 | ❌ |
 | `docs/` | 车型协议适配记录（中文，本分支产出） | ❌ |
 | `README.md` | 本分支现状的唯一权威描述 | — |
@@ -39,6 +39,7 @@
 5. **未实车验证的能力，菜单文案必须带「（实验）」后缀**，验证通过后才去掉。
 6. **只读设备**：不写 BMS 配置。**不复制他人身份材料**（phoneUUID / 公钥 / 签名 / 图片字体），一律用本机生成的 RSA 身份。
 7. **不要把「菜单能渲染」当成「兼容性已验证」。** 未实车跑过就不写「已支持」。
+8. **gitignore 的本地配置不当垃圾删。** `android/local.properties`（`sdk.dir`）不进 git，删了工作区 `git status` 照样干净，但构建会失去 SDK 路径。清理临时 worktree / 批量删文件前，先确认路径不是仓库工作树本身（见第 6 节的「临时 worktree 纪律」）。
 
 ## 4. 链路速查（改代码前先定位在这条链的哪一段）
 
@@ -84,13 +85,23 @@ Set-Location D:\AI\cfmotuo\CarWithin\android # 工程根是 android/，不是仓
   '-Porg.gradle.java.installations.paths=D:/tools/jdk-21' '-Pandroid.overridePathCheck=true'
 ```
 
-- `android/local.properties` 被 gitignore，新克隆必须先写 `sdk.dir=D:/tools/android-sdk`。
+- `android/local.properties` 被 gitignore（`android/.gitignore:15`），新克隆必须先写 `sdk.dir=D:/tools/android-sdk`。**它同时也是「本地独有、删了不留痕迹」的典型**：误删后 `git status` 依旧干净，但下一次构建会报 `sdk.dir property in local.properties file. Problem: Directory does not exist`。核实是否被忽略用 `git check-ignore -v android/local.properties`（退出码 0 = 已忽略）。
 - `--offline` 只在依赖已预热时可用；全新机器要先联网跑一次。
 - 已开 `org.gradle.configuration-cache=true`；遇到诡异失败先加 `--no-configuration-cache` 复测。
 
+### 临时 worktree 纪律（改写历史 / 隔离验证时）
+
+本仓库有把改动放进临时 worktree 单独编译的习惯（拆提交、验证中间态）。踩过一次的坑，按这个来：
+
+1. **临时 worktree 一律建在仓库外的独立目录**（如 `D:\AI\cfm_work`），路径里不要出现 `CarWithin\android`。曾经有一次把 worktree 建到 `CarWithin\android` 上，清理时删掉了整个 Gradle 工程目录连同 gitignore 的 `local.properties`。
+2. **删除只对 worktree 根目录下手**：先 `git worktree remove <path> --force`，再确认 `git worktree list` 里已消失；**不要**对含仓库内容的路径做 `Remove-Item -Recurse`。
+3. **动任何 `-Recurse` 删除前先打印解析后的绝对路径**并肉眼确认它等于预期目标。
+4. **改写历史前先建备份分支**（`git branch backup/<描述> <旧tip>`），改写后核对 `git diff <旧tip> <新tip>` 为空，证明内容没变、只是历史重组。
+5. 强制推送用 `--force-with-lease`；被拒时先 `git fetch` 刷新远端引用，**确认远端 tip 仍是你以为的那个**再推。
+
 ## 开发约定（oil-dev）
 
-> `文件上限 1300` 是**棘轮**，不是目标。上限只约束 `android/`：现状最差的是 `MainActivity.kt`（1277）、`vendor/carlife/CarLifeLink.java`（1174）、`ProjectionService.kt`（1052），都在这条线之下，规则只负责拦住「继续膨胀」。**新建文件仍应控制在 400 行内**；存量巨型文件只在被大改时顺势拆分，不单独开拆分的活。`App/`、`Sources/`、`Tools/`、`Tests/` 属禁改区，其中存量超大文件（如 `App/ReceiverViewController.swift` 4173 行）**不计入**这条上限。
+> `文件上限 1300` 是**棘轮**，不是目标。上限只约束 `android/`：现状最差的是 `vendor/carlife/CarLifeLink.java`（1232）、`ProjectionService.kt`（1166）、`MainActivity.kt`（1090），都在这条线之下，规则只负责拦住「继续膨胀」。**新建文件仍应控制在 400 行内**；存量巨型文件只在被大改时顺势拆分，不单独开拆分的活。`App/`、`Sources/`、`Tools/`、`Tests/` 属禁改区，其中存量超大文件（如 `App/ReceiverViewController.swift` 4173 行）**不计入**这条上限。
 
 - 快测：`gradle :app:testDebugUnitTest --tests "com.example.carwithin.{target}" --offline -Porg.gradle.java.installations.paths=D:/tools/jdk-21 -Pandroid.overridePathCheck=true`
 - 门禁：`gradle :app:testDebugUnitTest :app:assembleDebug --offline -Porg.gradle.java.installations.paths=D:/tools/jdk-21 -Pandroid.overridePathCheck=true`
