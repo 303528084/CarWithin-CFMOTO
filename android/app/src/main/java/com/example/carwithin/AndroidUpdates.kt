@@ -25,7 +25,7 @@ internal object AndroidUpdates {
     private const val DAY = 24 * 60 * 60 * 1000L
     private const val RETRY = 15 * 60 * 1000L
 
-    /** 本分支标签形如 `android-v1.1.1`；同时兼容纯数字标签 `v1.1.1`。 */
+    /** 发布标签形如 `android-v1.1.1`；同时兼容纯数字标签 `v1.1.1`。 */
     private val safeTag = Regex("(?:android-)?v[0-9]+(?:\\.[0-9]+){1,2}")
     private val safeApk = Regex("[a-zA-Z0-9._-]+\\.apk")
     private val digest = Regex("[a-fA-F0-9]{64}")

@@ -63,7 +63,7 @@ internal data class ProjectionState(
      * 编码带宽白翻 1.5 倍。设置页仍可切 20/25/30，想试随时试。
      */
     val fps: Int = 20,
-    /** 本分支的主目标是春风 6.2 寸：首次安装默认就是它，不再是九号 5 寸。 */
+    /** 本应用的主目标是春风 6.2 寸：首次安装默认就是它，不再是九号 5 寸。 */
     val model: InstrumentModel = InstrumentModel.CFMOTO_SIX,
     val fillMode: FillMode = FillMode.FIT,
     val logs: List<String> = emptyList(),
@@ -125,7 +125,7 @@ class ProjectionService : Service() {
         vehicle = VehicleStore.ensure(this, settings)
 
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
-        // 一次性迁移：本分支过去默认「九号 5 寸」，现在主目标是春风 6.2 寸。
+        // 一次性迁移：本项目过去默认「九号 5 寸」，现在主目标是春风 6.2 寸。
         // 只对「没主动选过」的旧默认做迁移，标记后不再重复（用户仍可手动改回去）。
         var initialModel = savedModel
         if (initialModel == InstrumentModel.NINEBOT_FIVE && !settings.getBoolean("model_cfmoto_default_applied", false)) {
@@ -134,7 +134,7 @@ class ProjectionService : Service() {
                 .putBoolean("model_cfmoto_default_applied", true)
                 .putString("model", InstrumentModel.CFMOTO_SIX.name)
                 .apply()
-            record("默认输出已切换为春风 6.2 寸（本分支主目标）")
+            record("默认输出已切换为春风 6.2 寸（本项目主目标）")
         }
         val savedFill = FillMode.entries.find { it.name == settings.getString("fill_mode", null) } ?: FillMode.FIT
         mutableState.update {

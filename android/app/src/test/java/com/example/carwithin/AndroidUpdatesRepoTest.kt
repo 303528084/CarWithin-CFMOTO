@@ -19,7 +19,7 @@ class AndroidUpdatesRepoTest {
 
     private val repo = AndroidUpdates.REPO
 
-    /** 必须指向本分支 fork；如果哪天有人把它改回上游，这条会立刻失败。 */
+    /** 必须指向本项目仓库；如果哪天有人把它改回上游，这条会立刻失败。 */
     @Test
     fun repoPointsToMineFork() {
         assertEquals("https://github.com/303528084/CarWithin-CFMOTO62", repo)
@@ -49,7 +49,7 @@ class AndroidUpdatesRepoTest {
         assertTrue(!("$repo/releases/download/$tag/update.json").contains("xmz28"))
     }
 
-    /** 本分支标签形如 `android-vX.Y.Z`，历史纯数字标签 `vX.Y.Z` 也要能认出。 */
+    /** 发布标签形如 `android-vX.Y.Z`，历史纯数字标签 `vX.Y.Z` 也要能认出。 */
     @Test
     fun tagShapeMatchesBranchConvention() {
         val safeTag = Regex("(?:android-)?v[0-9]+(?:\\.[0-9]+){1,2}")
