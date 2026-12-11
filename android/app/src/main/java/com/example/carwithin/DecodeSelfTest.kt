@@ -6,28 +6,39 @@ import android.media.MediaFormat
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
-import com.example.carwithin.vendor.media.H264Decoder
+import java.nio.ByteBuffer
 
 /**
- * 本机自测：量「解码 + 渲染」这一段占多少延迟，**不需要连车机**。
+ * 本机解码延迟自测：本机编码 → 解码 → 上屏，**不需要连车机**。
  *
- * 逻辑原本内联在 [ProjectionService] 里（`runDecodeSelfTest` + `runSelfTestLoop`），
- * 抽出来只为让服务类保持可读；行为、判读口径与线程模型都没有改动。
+ * 为什么需要它：现场反馈「点返回、切功能特别慢」，但慢在哪一段一直没数据。整条链是
+ * 「对端画车机 UI → 编码 → 网络 → 我们解码 → 上屏」，再加上触摸反向回去，我们**只可能
+ * 改到解码和渲染这一段**。这个自测把这一段单独闭环量出来：用本机编码器造一路和 CarLife
+ * 同规格（1024×576@30fps）的流，喂给自己的解码器，压到你正在看的那个 SurfaceView 上。
+ *
+ * 判读：
+ * - 平均、峰值都在一百多毫秒以内 → 我们这段没问题，用户说的「特别慢」在对端；
+ * - 几百毫秒以上，或积压一直涨 → 是我们的问题。
+ *
+ * ⚠️ 这个数**系统性偏低**：真实链路里还有对端的编码、网络传输、以及它自己画 UI 的时间，
+ * 自测里全省掉了。所以它只能用来**排除「我们慢」**，不能用来证明「整条链就这么快」。
+ *
+ * 从 [ProjectionService] 拆出来，避免它继续顶 1300 行棘轮；这里只有纯编解码，不碰协议。
  */
 internal object DecodeSelfTest {
 
-    /**
-     * [out] 由调用方给（界面上那个自测用的 SurfaceView）。不抢会话里的预览 Surface：
-     * 没连车机时主页根本不挂预览，那条路径永远是 null。
-     * [onResult] 在**主线程**回调，供 UI 弹结果；同时也会 `record` 一份进日志。
-     */
+    private const val WIDTH = 1024
+    private const val HEIGHT = 576
+    private const val FPS = 30
+    private const val FRAMES = 150
+
     fun run(
         out: Surface,
         sourceRunning: Boolean,
         alreadyRunning: Boolean,
         markRunning: (Boolean) -> Unit,
         record: (String) -> Unit,
-        postMain: ((() -> Unit) -> Unit),
+        postMain: (() -> Unit) -> Unit,
         onResult: (String) -> Unit,
     ) {
         if (sourceRunning) {
@@ -48,7 +59,7 @@ internal object DecodeSelfTest {
         record("本机自测开始：本机编码 → 解码 → 上屏，约 6 秒")
         Thread({
             val summary = try {
-                runLoop(out)
+                loop(out)
             } catch (failure: Throwable) {
                 "自测失败：" + failure
             } finally {
@@ -59,40 +70,35 @@ internal object DecodeSelfTest {
         }, "decode-selftest").start()
     }
 
-    private fun runLoop(out: Surface): String {
-        val width = 1024
-        val height = 576
-        val fps = 30
-        val frames = 150                     // 30fps × 5 秒
-        val frameUs = 1_000_000L / fps
-
+    /** 跑一遍收数，返回一句可读的结论。 */
+    private fun loop(out: Surface): String {
+        val frameUs = 1_000_000L / FPS
         // 用独立的解码器实例，不碰会话里那个（这时候会话根本没起）。
         val decoder = SurfaceAvcDecoder(Handler(Looper.getMainLooper()))
         val latencySum = java.util.concurrent.atomic.AtomicLong()
         val shown = java.util.concurrent.atomic.AtomicLong()
         decoder.onFrameShown = {
-            // 监听器里先更新 lastLatencyMs 再回调 onFrameShown，所以这里读到的就是这一帧的。
             latencySum.addAndGet(decoder.lastLatencyMs)
             shown.incrementAndGet()
         }
         decoder.attach(out)
 
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, WIDTH, HEIGHT).apply {
             setInteger(
                 MediaFormat.KEY_COLOR_FORMAT,
                 android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
             )
             setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val inputSurface = encoder.createInputSurface()
         encoder.start()
-        val gpu = GpuEncoderSurface(inputSurface, width, height)
+        val gpu = GpuEncoderSurface(inputSurface, WIDTH, HEIGHT)
 
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
         val paint = android.graphics.Paint()
         val info = MediaCodec.BufferInfo()
@@ -101,14 +107,14 @@ internal object DecodeSelfTest {
         var fed = 0
 
         try {
-            for (i in 0 until frames) {
+            for (i in 0 until FRAMES) {
                 val startedNs = System.nanoTime()
                 // 每帧挪一根竖条：画面真的在变，编码器才会吐出接近真实码率的帧，
                 // 解码开销才不会被「静止画面几乎全是跳过块」低估。
                 canvas.drawColor(android.graphics.Color.rgb(12, 18, 28))
                 paint.color = android.graphics.Color.rgb(240, 200, 60)
-                val barX = (i * 12) % (width - 120)
-                canvas.drawRect(barX.toFloat(), 0f, (barX + 120).toFloat(), height.toFloat(), paint)
+                val barX = (i * 12) % (WIDTH - 120)
+                canvas.drawRect(barX.toFloat(), 0f, (barX + 120).toFloat(), HEIGHT.toFloat(), paint)
                 gpu.submit(bitmap, i * frameUs, true)
 
                 // 把编码器已经吐出来的帧全部转手喂给解码器。
@@ -134,7 +140,7 @@ internal object DecodeSelfTest {
                         val data = ByteArray(info.size)
                         buffer.get(data)
                         val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                        decoder.feed(data, key, sps, pps, i * frameUs, width, height)
+                        decoder.feed(data, key, sps, pps, i * frameUs, WIDTH, HEIGHT)
                         fed++
                     }
                     encoder.releaseOutputBuffer(index, false)
@@ -163,7 +169,7 @@ internal object DecodeSelfTest {
             "（不含对端编码、网络、对端画 UI 的时间）"
     }
 
-    private fun toBytes(buffer: java.nio.ByteBuffer): ByteArray {
+    private fun toBytes(buffer: ByteBuffer): ByteArray {
         val copy = buffer.duplicate()
         val bytes = ByteArray(copy.remaining())
         copy.get(bytes)

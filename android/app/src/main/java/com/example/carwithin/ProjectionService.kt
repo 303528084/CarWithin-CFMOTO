@@ -326,6 +326,13 @@ class ProjectionService : Service() {
         .firstOrNull { CarLifeAddresses.isWifiInterface(it.first) }
         ?.let { DirectProbe.text(it.second) }
 
+    internal fun selectFps(fps: Int) {
+        if (source != null || output != null || fps !in listOf(20, 25, 30)) return
+        mutableState.update { it.copy(fps = fps) }
+        settings.edit().putInt("fps", fps).apply()
+        vehicle?.let { saveVehicle(it.copy(fps = fps)) }
+    }
+
     /** 车库里当前车辆；UI 在车库页/音频页读它。 */
     internal fun currentVehicle(): Vehicle? = vehicle
 
@@ -340,7 +347,6 @@ class ProjectionService : Service() {
             releaseWifiLink()
         }
     }
-
     /** 切换车辆：停会话、换车型/帧率/画面铺满，旧键同步（迁移期回退）。 */
     internal fun switchVehicle(id: String) {
         val next = VehicleStore.load(this).firstOrNull { it.id == id } ?: return
@@ -462,13 +468,6 @@ class ProjectionService : Service() {
     internal fun setAudioSpeaker(speaker: Boolean) {
         settings.edit().putBoolean("audio_speaker", speaker).apply()
         vehicle?.let { saveVehicle(it.copy(audioSpeaker = speaker)) }
-    }
-
-
-    internal fun selectFps(fps: Int) {
-        if (source != null || output != null || fps !in listOf(20, 25, 30)) return
-        mutableState.update { it.copy(fps = fps) }
-        settings.edit().putInt("fps", fps).apply()
     }
 
     internal fun startCarLife(withInstrument: Boolean = false, canReconnect: Boolean = false) {
@@ -697,6 +696,7 @@ class ProjectionService : Service() {
             onResult = onResult,
         )
     }
+
 
     /** CarLife 七通道是否已连通。UI 用它判断「宿主已经起来了，不用再跳设置页」。 */
     internal fun carLifeLinked(): Boolean = source?.link?.isLinked() ?: false

@@ -15,7 +15,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView as CameraPreviewView
+import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -229,7 +229,7 @@ class ScanActivity : ComponentActivity() {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { viewContext ->
-                val previewView = CameraPreviewView(viewContext)
+                val previewView = PreviewView(viewContext)
                 val future = ProcessCameraProvider.getInstance(context)
                 future.addListener({
                     runCatching {

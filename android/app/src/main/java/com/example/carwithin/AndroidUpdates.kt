@@ -10,14 +10,17 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 internal object AndroidUpdates {
-    /** 上游 `xmz28/CarWithin` 只发 iOS 清单；发布仓库的切换属于发布侧改动，不在这里做。 */
-    const val REPO = "https://github.com/xmz28/CarWithin"
-    private const val API = "https://api.github.com/repos/xmz28/CarWithin/releases"
-    private const val DAY = 24 * 60 * 60 * 1000L
-    private const val RETRY = 15 * 60 * 1000L
+    /**
+     * 本分支发布仓库（`mine` 远端）。上游 `xmz28/CarWithin` 只发 iOS 清单，Android 包在这里，
+     * 所以更新检查必须指自己，否则永远查不到可装的 Android 版本。
+     */
+    const val REPO = "https://github.com/303528084/CarWithin-CFMOTO62"
+    private const val API = "https://api.github.com/repos/303528084/CarWithin-CFMOTO62/releases"
 
     /** 清单名：优先新名，兼容上游/旧包的两种命名。 */
     private val MANIFESTS = listOf("update.json", "android-update.json")
+    private const val DAY = 24 * 60 * 60 * 1000L
+    private const val RETRY = 15 * 60 * 1000L
 
     /** 本分支标签形如 `android-v1.1.1`；同时兼容纯数字标签 `v1.1.1`。 */
     private val safeTag = Regex("(?:android-)?v[0-9]+(?:\\.[0-9]+){1,2}")
