@@ -1,53 +1,76 @@
 # CarWithin Android
 
-**简体中文** · [English](README.en.md) · [CarWithin 项目首页](../README.md)
+**简体中文** · [English](README.en.md) · [项目首页](../README.md)
 
-CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手机预览、触控回传和 Wi-Fi Direct 仪表投屏。
+CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手机预览、触控回传和仪表投屏。
+
+> 本文只讲 Android 工程本身。项目现状、车型支持与验收边界以 [项目首页](../README.md) 为准。
 
 ## 下载与安装
 
-当前公开版本为 **1.0.7（构建 3）**。下载 APK 后在手机上打开并按系统提示安装。最低安装目标为 Android 8.0（API 26）。同机 CarLife 还需要手机自带兼容的车联组件，首版以 OPPO Car+ 为测试环境。其他手机、系统版本和 Car+ 版本需要独立验证。 [下载 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.7/CarWithin-Android-1.0.7.apk) · [发布说明](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.7)
+当前公开版本为 **1.1.3（versionCode 6）**：
 
-已安装公开 1.0.0 的用户可从「设置 → 关于 → 检查更新」获取 1.0.7，也可以下载本页 APK 直接覆盖安装。1.0.7 可以检查独立 Android Release 和含 Android 清单的双端 Release。点「下载 APK」会打开浏览器，再由 Android 确认安装。
+- [下载 APK](https://github.com/303528084/CarWithin-CFMOTO62/releases/download/android-v1.1.3/CarWithin-android-1.1.3.apk) · [发布说明](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.3)
+
+最低安装目标为 Android 8.0（API 26）。Debug 签名，安装时系统会提示未知来源，确认即可。
+
+> **从 1.1.0 / 1.1.1 升级必须先卸载**：这两个版本用的是另一套签名证书，直接覆盖会报
+> `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。卸载会清空本机配置（车辆列表、仪表 IP、音频开关）。
+> 从 1.1.2 升级到 1.1.3 可以直接覆盖。
+
+应用内更新：设置 → 关于 → 检查更新。清单（`update.json`）与本版本的 APK 一起发布在同一个 Release。
 
 ## 开始使用
 
 1. 打开手机 Wi-Fi，让仪表进入其投屏或导航互联模式。
-2. 在 CarWithin 首页打开「当前输出」，选择仪表类型，扫描并连接自己的仪表。首次扫描按系统提示授予附近设备或位置权限。
-3. 回首页点「启动本机 CarLife」。进入 Car+ 后可回 CarWithin 查看界面或切换全屏。应用会向已连接的仪表发送画面，后续启动也会尝试重连上次成功连接的仪表。
-4. 无画面时，从「当前输出」先测试动态测试图。使用结束后，在首页停止 CarLife。
+2. 首页「仪表屏」下方的「启动本机 CarLife」之前，先在设置里选好**当前输出**（默认春风 6.2 寸）。
+   春风 6.2 的连接方式默认「仪表热点」：设置 → **车辆 → 扫码连接车辆（实验）** 读仪表二维码，
+   自动填热点名/密码/IP 并加入；没有二维码就「手动填写热点」。
+3. 回首页点「启动本机 CarLife」。进入 CarWith 后可在本应用查看画面或切换全屏预览。
+4. 无画面时，先在「仪表投屏」页点「动态测试图」确认链路。使用结束后在首页停止。
 
-「设置 → 画面帧率」可选 20、25 或 30 FPS，用于本机 CarLife 和九号 5 寸。实际帧率取决于手机和仪表。其他仪表沿用各自的投屏预设。
+「设置 → 连接与画面 → 画面帧率」可选 20、25 或 30 FPS。实际出帧约 20 fps，协商 30 只是放开上限。
 
-在「输出设置 → 显示区域」可以按仪表型号调整四边留白、预览并恢复默认。
+## 功能一览（带「实验」的未实车验证）
 
-### 九号 4.3 寸蓝牙配对
-
-1. 在「连接设置 → 输出设置」选择「九号 4.3 寸」，在「九号车辆配对」中扫描并选择自己的车辆。
-2. 等到 App 提示「车机已就绪」，再短按一次 P 键。
-3. 回首页启动本机 CarLife。仪表进入导航后，首次需要扫描并选择本车的 Wi-Fi 仪表。后续启动会尝试自动唤醒并使用已关联的仪表。若仪表已经连接，可在停止 CarLife 后手动关联。
-4. 若切回九号出行后车辆密钥失效，可使用「重新配对（按 P 键）」。
-
-九号 4.3 寸在收到本次会话的有效心跳后才开始发送画面。已建立的会话连续 4 秒无有效回应时结束投屏。
-
-## 兼容性
-
-| 设备或功能 | 验证范围 |
-|---|---|
-| OPPO PHB110，Android 16 | 已验证本机 CarLife 出画与触控 |
-| 九号 KZ110 5 寸 | 已验证 OPPO 同机 CarLife 到仪表出画 |
-| 九号 4.3 寸 | Redmi K30 5G（Android 13）与一台实车已验证配对、自动唤醒与投屏 |
-| 九号 7 寸 | 实验模式，待对应仪表验证 |
-| 台铃 4.3 寸、极核 6.2 寸 | 已接入协议预设，待 CarWithin 真机验证 |
+| 功能 | 位置 | 状态 |
+| --- | --- | --- |
+| 春风 6.2 寸出图 + 触摸回传 | 首页 / 仪表投屏 | ✅ 实车验证 |
+| 音频回手机 | 设置 → 音频 | ⚠️ 实验 |
+| 扫码连车 + 热点自动加入 | 设置 → 车辆 | ⚠️ 实验 |
+| 多车配置（新增/切换/改名/删除） | 设置 → 车辆 | ⚠️ 实验 |
+| 诊断报告（九段，可复制） | 诊断与实验 | ⚠️ 实验 |
+| 应用内更新 | 关于 → 检查更新 | ⚠️ 实验 |
 
 ## 从源码构建
 
-复现公开 APK 时，从 `android-v1.0.7` 标签取得源码，再用 Android Studio 打开其中的 `android/`。需要 JDK 21 和 Android SDK 37。首次构建由 Gradle Wrapper 下载对应版本和依赖。 [对应源码](https://github.com/xmz28/CarWithin/tree/android-v1.0.7/android) · [源码 ZIP](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.7/CarWithin-Android-1.0.7-source.zip)
+需要 JDK 21、Gradle 9.4.1、Android SDK（compileSdk 37，需装 `android-37.0`）。
 
-```powershell
-.\gradlew.bat testDebugUnitTest lintDebug assembleDebug
-```
+1. 首次克隆先写 `android/local.properties`（该文件被 gitignore）：
 
-Linux 或 macOS 使用 ./gradlew，参数相同。Debug APK 位于 app/build/outputs/apk/debug/。正式发行包使用发布者自己的发行签名；应用版本和构建号定义在 app/build.gradle.kts。
+   ```
+   sdk.dir=D:/tools/android-sdk
+   ```
 
-代码按仓库的 [AGPL-3.0](../LICENSE) 发布。复用模块和第三方文本见 [Android 第三方声明](https://github.com/xmz28/CarWithin/blob/android-v1.0.7/android/THIRD_PARTY_NOTICES.md)。
+2. 在 `android/` 目录（**Gradle 工程根，不是仓库根**）执行：
+
+   ```powershell
+   $env:JAVA_HOME = 'D:\tools\jdk-21'
+   .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+   ```
+
+   Debug APK 产出在 `app/build/outputs/apk/debug/app-debug.apk`。
+
+3. 打对外发布包：
+
+   ```powershell
+   .\gradlew.bat :app:assembleRelease -x lintVitalRelease
+   # 产物 app-release-unsigned.apk 需用 apksigner 签名后再发布
+   ```
+
+应用的 `versionCode` / `versionName` 定义在 `app/build.gradle.kts`，已发布版本的构建号登记在
+`version-history.json`；`checkVersionBump`（挂在 `preBuild`）会在构建号重复或未递增时直接失败。
+
+代码按仓库的 [AGPL-3.0](../LICENSE) 发布。Android 端第三方声明见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；实际打包进 APK 的许可文本在
+`app/src/main/assets/licenses/`。

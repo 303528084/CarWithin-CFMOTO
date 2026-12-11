@@ -1,53 +1,71 @@
 # CarWithin for Android
 
-**English** · [简体中文](README.md) · [CarWithin project home](../README.en.md)
+**English** · [简体中文](README.md) · [Project home](../README.md)
 
-CarWithin receives the system CarLife interface on the same Android phone and provides local preview, touch input, and Wi-Fi Direct projection to compatible dashboards.
+CarWithin receives the system CarLife interface on the same Android phone and provides local preview, touch input, and projection to compatible dashboards.
+
+> This page covers the Android project only. Current project status, supported dashboards, and verification boundaries live in the [project home](../README.md) (Chinese).
 
 ## Download and install
 
-The current public version is **1.0.7 (build 3)**. Download and open the APK, then follow the Android installation prompts. The minimum installation target is Android 8.0 (API 26). Same-phone CarLife also requires a compatible system car connectivity component. The first version was tested with OPPO Car+. Compatibility with other phones, OS versions, and Car+ versions requires device testing. [Download the APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.7/CarWithin-Android-1.0.7.apk) · [Release notes](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.7)
+The current public version is **1.1.3 (versionCode 6)**:
 
-If you have the public 1.0.0 build, open Settings → About → Check for updates or install this APK over the existing app. Version 1.0.7 checks both standalone Android releases and shared releases with Android update metadata. Download APK opens a browser, and Android prompts you to confirm installation.
+- [Download the APK](https://github.com/303528084/CarWithin-CFMOTO62/releases/download/android-v1.1.3/CarWithin-android-1.1.3.apk) · [Release notes](https://github.com/303528084/CarWithin-CFMOTO62/releases/tag/android-v1.1.3)
+
+The minimum installation target is Android 8.0 (API 26). Builds are debug-signed; confirm Android's unknown-source prompt.
+
+> **Upgrading from 1.1.0 / 1.1.1 requires a clean uninstall first.** Those builds use a different
+> signing certificate, so an in-place upgrade fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
+> Uninstalling clears local settings (vehicle list, dashboard IP, audio switches).
+> Upgrading from 1.1.2 to 1.1.3 can be done in place.
+
+In-app updates: Settings → About → Check for updates. The manifest (`update.json`) is published in the same release as the APK.
 
 ## Quick start
 
 1. Enable Wi-Fi on the phone and put the dashboard into its projection or connected navigation mode.
-2. From CarWithin's home screen, open Current output, select the dashboard profile, scan, and connect to your dashboard. Grant Android's nearby-device or location permission when prompted.
-3. Return home and tap Start local CarLife. After opening Car+, return to CarWithin to view the interface or enter fullscreen. The app sends video to the connected dashboard and tries to reconnect to the last verified dashboard on a later launch.
-4. If the dashboard stays blank, try the moving test pattern in Current output. Stop CarLife from the home screen when finished.
+2. Pick **Current output** first (CFMOTO 6.2-inch by default). For the CFMOTO 6.2 the connect mode defaults to dashboard hotspot: Settings → **Vehicle → Scan vehicle QR (experimental)** fills the SSID, password and IP and joins the hotspot; otherwise use manual entry.
+3. Return home and tap **Start local CarLife**. Return to CarWithin to view the screen or open the fullscreen preview.
+4. If the dashboard stays blank, try the moving test pattern on the Projection page first.
 
-Settings offers 20, 25, and 30 FPS for local CarLife and the Ninebot 5-inch profile. Actual rates depend on the phone and dashboard. Other profiles use their own presets.
+Settings → Connection & display → Frame rate offers 20, 25, or 30 FPS. Actual output stays around 20 fps; negotiating 30 only raises the cap.
 
-Under Output settings → Display area, adjust and preview the margins for each dashboard model or restore the defaults.
+## Features (items marked experimental are not vehicle-verified)
 
-### Pair a Ninebot 4.3-inch dashboard
-
-1. In Connection settings, select Ninebot 4.3-inch, then scan under Ninebot vehicle pairing and choose your vehicle.
-2. Wait for the app to say the vehicle is ready, then briefly press the P button once.
-3. Start local CarLife. After navigation opens, scan for and select the vehicle’s Wi-Fi dashboard the first time. Later sessions try to wake the dashboard and use the saved association. If the dashboard is already connected, stop CarLife to associate it manually.
-4. If returning to the official Ninebot app invalidates the saved key, use Re-pair (P button).
-
-The 4.3-inch profile starts sending video after a valid heartbeat reply for the current session. Projection ends if an established session receives no valid reply for four seconds.
-
-## Compatibility
-
-| Device or feature | Verification |
-|---|---|
-| OPPO PHB110, Android 16 | Local CarLife display and touch input verified |
-| Ninebot KZ110 5-inch | CarLife display verified through the OPPO phone |
-| Ninebot 4.3-inch | Pairing, automatic navigation startup, and projection verified on a Redmi K30 5G (Android 13) and one dashboard |
-| Ninebot 7-inch | Experimental profile, hardware verification pending |
-| Tailing 4.3-inch and ZEEHO 6.2-inch | Protocol presets included, CarWithin hardware verification pending |
+| Feature | Where | Status |
+| --- | --- | --- |
+| CFMOTO 6.2-inch display + touch passthrough | Home / Projection | Verified on vehicle |
+| Audio back to the phone | Settings → Audio | Experimental |
+| QR code pairing + hotspot auto-join | Settings → Vehicle | Experimental |
+| Multiple vehicles (add/switch/rename/delete) | Settings → Vehicle | Experimental |
+| Diagnostic report (nine sections, copyable) | Diagnostics | Experimental |
+| In-app update | About → Check for updates | Experimental |
 
 ## Build from source
 
-To reproduce the public APK, get the source from the `android-v1.0.7` tag and open its `android/` directory in Android Studio with JDK 21 and Android SDK 37. On the first build, the Gradle Wrapper downloads its configured Gradle version and dependencies. [Tagged source](https://github.com/xmz28/CarWithin/tree/android-v1.0.7/android) · [Source ZIP](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.7/CarWithin-Android-1.0.7-source.zip)
+Requires JDK 21, Gradle 9.4.1, and Android SDK (compileSdk 37, install `android-37.0`).
 
-```sh
-./gradlew testDebugUnitTest lintDebug assembleDebug
-```
+1. On a fresh clone, create `android/local.properties` (it is gitignored):
 
-Use gradlew.bat on Windows. The Debug APK is under app/build/outputs/apk/debug/. Sign distributable builds with your own release key. Version name and build number are defined in app/build.gradle.kts.
+   ```
+   sdk.dir=D:/tools/android-sdk
+   ```
 
-The project is distributed under the repository's [AGPL-3.0](../LICENSE). See the [Android third-party notices](https://github.com/xmz28/CarWithin/blob/android-v1.0.7/android/THIRD_PARTY_NOTICES.md).
+2. From `android/` (the **Gradle root, not the repo root**):
+
+   ```sh
+   JAVA_HOME=/path/to/jdk-21 ./gradlew :app:testDebugUnitTest :app:assembleDebug
+   ```
+
+   The debug APK lands in `app/build/outputs/apk/debug/app-debug.apk`.
+
+3. For a distributable build:
+
+   ```sh
+   ./gradlew :app:assembleRelease -x lintVitalRelease
+   # app-release-unsigned.apk must be signed with apksigner before publishing
+   ```
+
+`versionCode` / `versionName` live in `app/build.gradle.kts`; published build numbers are recorded in `version-history.json`, and `checkVersionBump` (wired into `preBuild`) fails the build if a build number is reused or not incremented.
+
+Distributed under the repository's [AGPL-3.0](../LICENSE). Android third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); license texts bundled into the APK live in `app/src/main/assets/licenses/`.

@@ -120,7 +120,22 @@ gradle :app:testDebugUnitTest :app:assembleDebug --offline `
 本项目已**独立维护，不再同步上游**：
 
 - 仓库只包含 Android 端实现（`android/`）与文档（`docs/`）；上游的 iOS 代码（`App/`、`Sources/`、`Tools/`、`Tests/`、`Legacy62Original/` 等）已于 2026-12 移除，需要时可从 git 历史找回。
-- 下面这些文件是**上游遗留文档**，内容针对已移除的 iOS 部分，**不适用于本项目**，仅供历史参考：`README.en.md`、`README.zh-CN.md`、`SOURCE-BUILD.md`、`UPDATE-PROTOCOL.md`、`HTTPS-SETUP.md`、`THIRD_PARTY_NOTICES.txt`、`android/README.md`、`android/README.en.md`。本项目的权威说明以本文件与 [AGENTS.md](AGENTS.md) 为准。
+
+### 上游遗留文档（不适用于本项目）
+
+下面这些文件描述的是**已移除的 iOS 部分**，只在 git 历史里有对应代码，**不要照着操作**：
+
+| 文件 | 原内容 | 现状 |
+| --- | --- | --- |
+| `README.en.md` | 上游项目首页（iOS 版为主，含 1.0.7 旧 Android 下载） | 链接指向 `xmz28/CarWithin`，下载到的不是本项目版本 |
+| `SOURCE-BUILD.md` | iOS / Android 1.0.7 的源码构建说明 | 版本号过期，`App/Info.plist` 已不存在 |
+| `UPDATE-PROTOCOL.md` | **iOS** 更新协议（`ios-update.json`、`CFBundleVersion`） | 与 Android 的应用内更新无关，本项目规则见 [AGENTS.md](AGENTS.md) 5.1 节 |
+| `HTTPS-SETUP.md` | iPhone「HTTPS 设置」页说明 | 该设置项随 iOS 代码移除，Android 端没有此功能 |
+| `THIRD_PARTY_NOTICES.txt` | 上游 iOS 第三方声明（MFiSAP/Pairing/TailingConnection 等） | Android 端的声明见 `android/THIRD_PARTY_NOTICES.md` |
+
+`README.zh-CN.md` 只有一行跳转（→ `README.md`），保留无副作用。
+
+> 这些文件按确认的方案**保持原样未改**，仅在此声明。Android 端唯一权威是 `README.md` 与 [AGENTS.md](AGENTS.md)。
 - 发布与更新：本仓库的 Release（`android-vX.Y.Z` 标签 + `update.json`）是唯一发布渠道。
 - 许可：[AGPL-3.0](LICENSE)；历史贡献者的署名保留在 git 记录与发布说明中。
 
