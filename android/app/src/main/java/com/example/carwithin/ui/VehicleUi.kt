@@ -1,5 +1,8 @@
 package com.example.carwithin.ui
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.carwithin.ProjectionService
+import com.example.carwithin.ScanActivity
 import com.example.carwithin.Vehicle
 import com.example.carwithin.VehicleStore
 import com.example.carwithin.WifiBikeLink
@@ -36,12 +40,13 @@ import com.example.carwithin.WifiBikeLink
  *
  * 车辆列表每次动作后 bump 一次 [refresh]，避免为了一个设置页引 Flow；
  * 服务侧只改 `vehicle` 字段，UI 通过这个方法主动重读。
+ *
+ * 扫码入口也在这里自己拉起 [ScanActivity]：二维码解析成车辆、落库、再按热点模式连接，
+ * 全部是车库能力的一部分，宿主页面不需要知道任何细节。
  */
 @Composable
 internal fun VehicleSection(
     service: ProjectionService,
-    refreshToken: Int = 0,
-    onScan: () -> Unit,
     onMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -54,8 +59,17 @@ internal fun VehicleSection(
     var manualHost by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<Vehicle?>(null) }
     var renameText by remember { mutableStateOf("") }
-    val vehicle = remember(refresh, refreshToken) { service.currentVehicle() }
-    val mode = remember(refresh, refreshToken) { service.connectMode() }
+    val vehicle = remember(refresh) { service.currentVehicle() }
+    val mode = remember(refresh) { service.connectMode() }
+    val scanHost = LocalContext.current as? Activity
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val qr = ScanActivity.read(result.data) ?: return@rememberLauncherForActivityResult
+        val saved = service.applyScannedVehicle(qr)
+        refresh++
+        onMessage("已记录车辆：" + saved.displayName)
+        service.connectHotspotVehicle(saved) { message -> if (message != null) onMessage(message) }
+    }
 
     Group("车辆（实验）") {
         Setting(Icons.Outlined.Settings, Indigo, "当前车辆", vehicle?.displayName ?: "未创建", enabled = true) {
@@ -63,7 +77,12 @@ internal fun VehicleSection(
         }
         Rule()
         Setting(Icons.Outlined.Search, Blue, "扫码连接车辆（实验）", "读仪表二维码，自动填热点与 IP") {
-            onScan()
+            val host = scanHost
+            if (host == null) {
+                onMessage("当前页面拿不到 Activity，扫码不可用")
+            } else {
+                host.startActivity(android.content.Intent(host, ScanActivity::class.java))
+            }
         }
         Rule()
         Setting(Icons.Outlined.Settings, Indigo, "手动填写热点", "二维码扫不出时用；填完即可连接") {

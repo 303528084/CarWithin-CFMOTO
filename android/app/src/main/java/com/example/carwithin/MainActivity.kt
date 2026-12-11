@@ -18,7 +18,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -227,17 +226,6 @@ class MainActivity : ComponentActivity() {
         fun findDirectNow() = findDirect { scanning = it }
         val service = projection
         val state = service?.state?.collectAsState()?.value ?: ProjectionState()
-        var scanTick by remember { mutableStateOf(0) }
-        // 扫仪表二维码：解析成功后落车，并立刻按热点模式尝试连接。
-        val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode != RESULT_OK) return@rememberLauncherForActivityResult
-            val qr = ScanActivity.read(result.data) ?: return@rememberLauncherForActivityResult
-            val svc = projection ?: return@rememberLauncherForActivityResult
-            val saved = svc.applyScannedVehicle(qr)
-            scanTick++
-            toast("已记录车辆：" + saved.displayName)
-            svc.connectHotspotVehicle(saved) { message -> if (message != null) toast(message) }
-        }
         val idle = service != null && !state.carLifeRunning && !state.outputRunning && !state.connecting
         fun check(manual: Boolean) {
             if (checking) return
@@ -506,12 +494,7 @@ class MainActivity : ComponentActivity() {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 service?.let { svc ->
-                                    VehicleSection(
-                                        service = svc,
-                                        refreshToken = scanTick,
-                                        onScan = { scanLauncher.launch(Intent(this@MainActivity, ScanActivity::class.java)) },
-                                        onMessage = ::toast,
-                                    )
+                                    VehicleSection(service = svc, onMessage = ::toast)
                                 }
                                 Group("外观（实验）") {
                                     var layoutMenu by remember { mutableStateOf(false) }
