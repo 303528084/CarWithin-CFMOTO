@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaFormat
@@ -15,12 +16,15 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pDevice
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Surface
+import androidx.core.app.ServiceCompat
+import com.example.carwithin.audio.AudioOut
 import com.example.carwithin.vendor.carlife.CarLifeAddresses
 import com.example.carwithin.vendor.carlife.CarLifeLink
 import com.example.carwithin.vendor.media.H264Decoder
@@ -46,8 +50,8 @@ internal data class ProjectionState(
     val connected: Boolean = false,
     val connecting: Boolean = false,
     val carLifeRunning: Boolean = false,
-    val width: Int = InstrumentOutput.WIDTH,
-    val height: Int = InstrumentOutput.HEIGHT,
+    val width: Int = 1024,
+    val height: Int = 516,
     val outputRunning: Boolean = false,
     val testPattern: Boolean = false,
     /**
@@ -59,7 +63,8 @@ internal data class ProjectionState(
      * 编码带宽白翻 1.5 倍。设置页仍可切 20/25/30，想试随时试。
      */
     val fps: Int = 20,
-    val model: InstrumentModel = InstrumentModel.NINEBOT_FIVE,
+    /** 本分支的主目标是春风 6.2 寸：首次安装默认就是它，不再是九号 5 寸。 */
+    val model: InstrumentModel = InstrumentModel.CFMOTO_SIX,
     val fillMode: FillMode = FillMode.FIT,
     val logs: List<String> = emptyList(),
 )
@@ -95,16 +100,45 @@ class ProjectionService : Service() {
     @Volatile private var lastRecordedAt = 0L
     private val settings by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
+    /**
+     * 当前车辆（车库里的 active）。旧单份配置在首次启动时迁移成第一辆车，
+     * 之后所有「按车型记的仪表地址 / 热点 / 音频开关」都从这里读，写路径双写旧键做回退。
+     */
+    @Volatile private var vehicle: Vehicle? = null
+
+    /** 热点模式下的连车编排（加入热点 → 直连/扫描），独立成类控制服务体积。 */
+    private val hotspot by lazy { HotspotConnector(this) }
+
+    /** 热点模式下的 Wi-Fi 网络（WifiNetworkSpecifier）；P2P 模式为 null。 */
+    private var wifiLink: WifiBikeLink? = null
+
+    /** 服务销毁后迟到的线程回调一律丢弃（避免对已 shutdown 的执行器派任务）。 */
+    @Volatile private var destroyed = false
+
+    internal fun isDestroyed(): Boolean = destroyed
+
     override fun onCreate() {
         super.onCreate()
         // 现场取证：进程一起来就把日志目录/文件准备好，握手阶段的日志也能落盘。
         // 用户是带着手机去车边调试的，现场没有电脑，退出即丢的 UI 日志等于没有。
         DiagLog.init(this)
+        vehicle = VehicleStore.ensure(this, settings)
 
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
+        // 一次性迁移：本分支过去默认「九号 5 寸」，现在主目标是春风 6.2 寸。
+        // 只对「没主动选过」的旧默认做迁移，标记后不再重复（用户仍可手动改回去）。
+        var initialModel = savedModel
+        if (initialModel == InstrumentModel.NINEBOT_FIVE && !settings.getBoolean("model_cfmoto_default_applied", false)) {
+            initialModel = InstrumentModel.CFMOTO_SIX
+            settings.edit()
+                .putBoolean("model_cfmoto_default_applied", true)
+                .putString("model", InstrumentModel.CFMOTO_SIX.name)
+                .apply()
+            record("默认输出已切换为春风 6.2 寸（本分支主目标）")
+        }
         val savedFill = FillMode.entries.find { it.name == settings.getString("fill_mode", null) } ?: FillMode.FIT
         mutableState.update {
-            val model = savedModel ?: it.model
+            val model = initialModel ?: it.model
             it.copy(
                 // 默认 20（与上面的 val fps 保持一致）。用户没手动选过时走这里。
                 fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
@@ -132,6 +166,7 @@ class ProjectionService : Service() {
                     settings.edit().putString("target_name_" + key, next.target().name())
                         .putString("target_mac_" + key, next.target().mac()).apply()
                     if (autoOutput) startOutput(false)
+                    vehicle?.let { saveVehicle(it.copy(targetName = next.target().name(), targetMac = next.target().mac())) }
                 }
             }
             override fun connectionStatus(message: String, connecting: Boolean) {
@@ -160,6 +195,7 @@ class ProjectionService : Service() {
             it.copy(model = model, width = model.canvasWidth, height = model.canvasHeight)
         }
         settings.edit().putString("model", model.name).apply()
+        vehicle?.let { saveVehicle(it.copy(model = model.name)) }
     }
 
     /**
@@ -172,6 +208,7 @@ class ProjectionService : Service() {
         if (output != null) return
         mutableState.update { it.copy(fillMode = mode) }
         settings.edit().putString("fill_mode", mode.name).apply()
+        vehicle?.let { saveVehicle(it.copy(fillMode = mode.name)) }
     }
 
     internal fun connect(device: WifiP2pDevice) {
@@ -192,7 +229,13 @@ class ProjectionService : Service() {
      *
      * 全程只记录、不抛异常：现场没有电脑，用户只能靠日志复盘。
      */
-    internal fun connectDirect(host: String): Boolean {
+    internal fun connectDirect(host: String): Boolean = connectDirect(host, null)
+
+    /**
+     * 直连仪表。`networkOverride` 非空时用它做 Network 绑定（热点模式），
+     * 否则退回当前 activeNetwork 的 Wi-Fi 判断（P2P 之外的兜底）。
+     */
+    internal fun connectDirect(host: String, networkOverride: Network?): Boolean {
         val remote = DirectProbe.parseIpv4(host)
         if (remote == null) {
             record("仪表地址格式不对：$host")
@@ -216,7 +259,7 @@ class ProjectionService : Service() {
             return false
         }
         val iface = candidates.firstOrNull { it.second == local }?.first.orEmpty()
-        val network = wifiNetwork()
+        val network = networkOverride ?: wifiNetwork()
         val next = P2pController.Route(
             Target(DIRECT_TARGET_NAME, DIRECT_TARGET_MAC), iface, local, remote, network,
         )
@@ -234,6 +277,7 @@ class ProjectionService : Service() {
         // 记住这次成功的直连地址：下次冷启动 route 一定是空的，靠它自动接回来，
         // 否则用户每次都要重新填 IP（投送按钮在 route 为空时是禁用的，看起来像非得手点）。
         settings.edit().putString(KEY_DIRECT_HOST, DirectProbe.text(remote)).apply()
+        vehicle?.let { saveVehicle(it.copy(host = DirectProbe.text(remote))) }
         if (source == null) record("已切到直连路由；启动 CarLife 后会自动开始投屏")
         startOutput(false)
         return true
@@ -282,6 +326,145 @@ class ProjectionService : Service() {
         .firstOrNull { CarLifeAddresses.isWifiInterface(it.first) }
         ?.let { DirectProbe.text(it.second) }
 
+    /** 车库里当前车辆；UI 在车库页/音频页读它。 */
+    internal fun currentVehicle(): Vehicle? = vehicle
+
+    /** 连接方式：默认为春风 6.2 走热点（其互联就是仪表热点 + TCP），其它车型保持 WLAN 直连。 */
+    internal fun connectMode(): String = settings.getString("connect_mode", null)
+        ?: if (state.value.model == InstrumentModel.CFMOTO_SIX) "HOTSPOT" else "P2P"
+
+    internal fun selectConnectMode(mode: String) {
+        if (mode !in setOf("P2P", "HOTSPOT")) return
+        settings.edit().putString("connect_mode", mode).apply()
+        if (mode == "P2P") {
+            releaseWifiLink()
+        }
+    }
+
+    /** 切换车辆：停会话、换车型/帧率/画面铺满，旧键同步（迁移期回退）。 */
+    internal fun switchVehicle(id: String) {
+        val next = VehicleStore.load(this).firstOrNull { it.id == id } ?: return
+        stopCarLife()
+        stopOutput("已切换车辆")
+        vehicle = next
+        VehicleStore.setActive(this, id)
+        val model = InstrumentModel.entries.find { it.name == next.model } ?: state.value.model
+        val fill = FillMode.entries.find { it.name == next.fillMode } ?: FillMode.FIT
+        mutableState.update {
+            it.copy(model = model, width = model.canvasWidth, height = model.canvasHeight, fps = next.fps, fillMode = fill)
+        }
+        settings.edit().putString("model", model.name)
+            .putString("fill_mode", fill.name)
+            .putInt("fps", next.fps)
+            .apply()
+        record("已切换车辆：" + next.displayName)
+    }
+
+    /** 车辆改名。空名字回退到「地址 / 我的车」，不会显示空白。 */
+    internal fun renameVehicle(id: String, name: String) {
+        val target = VehicleStore.load(this).firstOrNull { it.id == id } ?: return
+        val renamed = VehicleStore.update(this, target.copy(name = name.trim()))
+        if (vehicle?.id == id) vehicle = renamed
+        record("车辆改名：" + renamed.displayName)
+    }
+
+    /**
+     * 扫码落车：同 SSID 复用已有车；当前车没填热点就填当前车；否则新建一辆。
+     * 返回最终保存的那辆车（调用方再决定是否立刻连接）。
+     */
+    internal fun applyScannedVehicle(qr: QrVehicle): Vehicle {
+        val list = VehicleStore.load(this)
+        val same = list.firstOrNull { it.ssid == qr.ssid }
+        val current = vehicle
+        val next = when {
+            same != null -> same.copy(
+                password = qr.password.ifBlank { same.password },
+                host = qr.host ?: same.host,
+                targetName = qr.name ?: same.targetName,
+                targetMac = qr.mac ?: same.targetMac,
+            )
+
+            current != null && current.ssid.isBlank() -> current.copy(
+                ssid = qr.ssid,
+                password = qr.password,
+                host = qr.host ?: current.host,
+            )
+
+            else -> VehicleStore.create(this, state.value.model.name, state.value.fps).copy(
+                ssid = qr.ssid,
+                password = qr.password,
+                host = qr.host.orEmpty(),
+                name = qr.name.orEmpty(),
+            )
+        }
+        val saved = saveVehicle(next)
+        VehicleStore.setActive(this, saved.id)
+        return saved
+    }
+
+    /**
+     * 热点模式：先让手机加入仪表热点，再按该 Network 直连仪表 IP；
+     * 二维码没带 IP 时扫本机 /24 的 10930 自动找。回调在主线程。
+     */
+    internal fun connectHotspotVehicle(target: Vehicle, onResult: (String?) -> Unit) {
+        hotspot.connect(target, onResult)
+    }
+
+    /** 交给 [HotspotConnector] 持有当前热点链路，切 P2P / 会话结束时统一释放。 */
+    internal fun holdWifiLink(link: WifiBikeLink) {
+        releaseWifiLink()
+        wifiLink = link
+    }
+
+    /** HotspotConnector 是独立类，回调必须回主线程。 */
+    internal fun postToMain(block: () -> Unit) {
+        if (destroyed) return
+        main.post { if (!destroyed) block() }
+    }
+
+    /**
+     * 手动填写热点/IP（二维码扫不出来时的兜底）。同样走「当前车没有热点就填当前车」。
+     */
+    internal fun applyManualHotspot(ssid: String, password: String, host: String): Vehicle {
+        val current = vehicle ?: VehicleStore.create(this, state.value.model.name, state.value.fps)
+        val next = current.copy(
+            ssid = ssid.trim(),
+            password = password,
+            host = host.trim(),
+        )
+        val saved = saveVehicle(next)
+        VehicleStore.setActive(this, saved.id)
+        return saved
+    }
+
+    /** 写车辆并落盘；同时保留调用点各自的旧键双写（迁移期回退）。 */
+    private fun saveVehicle(next: Vehicle): Vehicle {
+        vehicle = next
+        return VehicleStore.update(this, next)
+    }
+
+    /** 音频开关：Android 10 以下没有 capture policy，声音可能被 CarWith 抓走，默认不开。 */
+    internal fun audioEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return vehicle?.audioEnabled
+            ?: settings.getBoolean("audio_enabled", true)
+    }
+
+    internal fun audioForceSpeaker(): Boolean =
+        vehicle?.audioSpeaker ?: settings.getBoolean("audio_speaker", false)
+
+    /** 设置页开关：写偏好并同步到当前车辆（音频播放每次读 vehicle，必须双写）。 */
+    internal fun setAudioEnabled(enabled: Boolean) {
+        settings.edit().putBoolean("audio_enabled", enabled).apply()
+        vehicle?.let { saveVehicle(it.copy(audioEnabled = enabled)) }
+    }
+
+    internal fun setAudioSpeaker(speaker: Boolean) {
+        settings.edit().putBoolean("audio_speaker", speaker).apply()
+        vehicle?.let { saveVehicle(it.copy(audioSpeaker = speaker)) }
+    }
+
+
     internal fun selectFps(fps: Int) {
         if (source != null || output != null || fps !in listOf(20, 25, 30)) return
         mutableState.update { it.copy(fps = fps) }
@@ -319,10 +502,30 @@ class ProjectionService : Service() {
             startOutput(false)
             return
         }
+        // 热点模式（春风 6.2）：先自动加入仪表热点，再直连/扫描。
+        // 失败必须回退到原路径（上次仪表地址直连 → P2P 重连），否则扫码一次就把
+        // 实车验证过的「手动连热点 + 手填 IP」整段跳过，用户只看到灰按钮。
+        val hotspot = vehicle?.takeIf { it.ssid.isNotBlank() }
+        if (connectMode() == "HOTSPOT" && hotspot != null) {
+            val session = source
+            connectHotspotVehicle(hotspot) { problem ->
+                // 迟到的回调（用户已停止/已切车/服务已销毁）不得再驱动回退连接。
+                if (problem != null && !destroyed && source === session) {
+                    record(problem + "；退回手动路径")
+                    prepareInstrumentFallback(canReconnect)
+                }
+            }
+            return
+        }
+        prepareInstrumentFallback(canReconnect)
+    }
+
+    /** 原路径：先试上次直连地址，再试 P2P 记住的仪表。 */
+    private fun prepareInstrumentFallback(canReconnect: Boolean) {
         // 冷启动后 route 必然是空的（它只活在内存里），而直连地址此前根本没落盘，
         // 于是每次重开 App 都得重新填 IP、连接、再点投送。这里先把上次的直连地址接回来，
         // 成功时 connectDirect 末尾会自己 startOutput，用户不用再点任何按钮。
-        val savedHost = settings.getString(KEY_DIRECT_HOST, null)
+        val savedHost = savedDirectHost()
         if (savedHost != null) {
             record("尝试自动直连上次的仪表 " + savedHost)
             if (connectDirect(savedHost)) return
@@ -330,8 +533,10 @@ class ProjectionService : Service() {
         }
         val model = state.value.model
         val key = model.name
-        val name = settings.getString("target_name_" + key, null)
-        val mac = settings.getString("target_mac_" + key, null)
+        val name = vehicle?.targetName?.takeIf { it.isNotBlank() }
+            ?: settings.getString("target_name_" + key, null)
+        val mac = vehicle?.targetMac?.takeIf { it.isNotBlank() }
+            ?: settings.getString("target_mac_" + key, null)
         val target = if (name != null && mac != null && model.matches(name)) {
             runCatching { Target(name, mac) }.getOrNull()
         } else null
@@ -359,16 +564,25 @@ class ProjectionService : Service() {
             mutableState.update { it.copy(output = "投屏已停止") }
         }
         session.close()
+        // 会话结束就不再需要挂在仪表热点上（热点无外网，长期绑定会导致
+        // 更新检查/下载全部失败，还额外耗电）。onDestroy 里还有一次兜底释放。
+        releaseWifiLink()
         mutableState.update { it.copy(carLifeRunning = false, source = message) }
         record(message)
         releaseForegroundIfIdle()
+    }
+
+    /** 释放热点网络绑定。P2P 模式没有 wifiLink，调用是空转。 */
+    private fun releaseWifiLink() {
+        wifiLink?.release()
+        wifiLink = null
     }
 
     internal fun startOutput(testPattern: Boolean) {
         // route 只活在内存里：冷启动、断流重连之后它都是空的。此时若记得上次的直连地址，
         // 就先接回来再继续——否则 UI 上「投送 CarLife」是禁用态，用户每次都得先连一次仪表。
         if (!testPattern && route == null) {
-            val savedHost = settings.getString(KEY_DIRECT_HOST, null) ?: return
+            val savedHost = savedDirectHost() ?: return
             connectDirect(savedHost)
         }
         val target = route ?: return
@@ -473,152 +687,23 @@ class ProjectionService : Service() {
      * [onResult] 在**主线程**回调，供 UI 弹结果；同时也会 `record` 一份进日志。
      */
     internal fun runDecodeSelfTest(out: Surface, onResult: (String) -> Unit) {
-        if (source != null) {
-            val message = "自测前先停掉 CarLife：解码器和预览 Surface 被它占着"
-            record(message)
-            main.post { onResult(message) }
-            return
-        }
-        if (selfTestRunning) {
-            main.post { onResult("自测已经在跑了") }
-            return
-        }
-        if (!out.isValid) {
-            main.post { onResult("自测用的画面还没就绪，稍等一下再点") }
-            return
-        }
-        selfTestRunning = true
-        record("本机自测开始：本机编码 → 解码 → 上屏，约 6 秒")
-        Thread({
-            val summary = try {
-                runSelfTestLoop(out)
-            } catch (failure: Throwable) {
-                "自测失败：" + failure
-            } finally {
-                selfTestRunning = false
-            }
-            record(summary)
-            main.post { onResult(summary) }
-        }, "decode-selftest").start()
-    }
-
-    /** 跑一遍收数，返回一句可读的结论。 */
-    private fun runSelfTestLoop(out: Surface): String {
-        val width = 1024
-        val height = 576
-        val fps = 30
-        val frames = 150                     // 30fps × 5 秒
-        val frameUs = 1_000_000L / fps
-
-        // 用独立的解码器实例，不碰会话里那个（这时候会话根本没起）。
-        val decoder = SurfaceAvcDecoder(Handler(Looper.getMainLooper()))
-        val latencySum = java.util.concurrent.atomic.AtomicLong()
-        val shown = java.util.concurrent.atomic.AtomicLong()
-        decoder.onFrameShown = {
-            // 监听器里先更新 lastLatencyMs 再回调 onFrameShown，所以这里读到的就是这一帧的。
-            latencySum.addAndGet(decoder.lastLatencyMs)
-            shown.incrementAndGet()
-        }
-        decoder.attach(out)
-
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(
-                MediaFormat.KEY_COLOR_FORMAT,
-                android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
-            )
-            setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-        }
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val inputSurface = encoder.createInputSurface()
-        encoder.start()
-        val gpu = GpuEncoderSurface(inputSurface, width, height)
-
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-        val paint = android.graphics.Paint()
-        val info = MediaCodec.BufferInfo()
-        var sps: ByteArray? = null
-        var pps: ByteArray? = null
-        var fed = 0
-
-        try {
-            for (i in 0 until frames) {
-                val startedNs = System.nanoTime()
-                // 每帧挪一根竖条：画面真的在变，编码器才会吐出接近真实码率的帧，
-                // 解码开销才不会被「静止画面几乎全是跳过块」低估。
-                canvas.drawColor(android.graphics.Color.rgb(12, 18, 28))
-                paint.color = android.graphics.Color.rgb(240, 200, 60)
-                val barX = (i * 12) % (width - 120)
-                canvas.drawRect(barX.toFloat(), 0f, (barX + 120).toFloat(), height.toFloat(), paint)
-                gpu.submit(bitmap, i * frameUs, true)
-
-                // 把编码器已经吐出来的帧全部转手喂给解码器。
-                while (true) {
-                    val index = encoder.dequeueOutputBuffer(info, 0)
-                    if (index == MediaCodec.INFO_TRY_AGAIN_LATER) break
-                    if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        val changed = encoder.outputFormat
-                        sps = changed.getByteBuffer("csd-0")?.let(::toBytes) ?: sps
-                        pps = changed.getByteBuffer("csd-1")?.let(::toBytes) ?: pps
-                        continue
-                    }
-                    if (index < 0) continue
-                    val buffer = encoder.getOutputBuffer(index)
-                    if (buffer == null) {
-                        encoder.releaseOutputBuffer(index, false)
-                        continue
-                    }
-                    val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
-                    if (!isConfig && info.size > 0 && sps != null && pps != null) {
-                        buffer.position(info.offset)
-                        buffer.limit(info.offset + info.size)
-                        val data = ByteArray(info.size)
-                        buffer.get(data)
-                        val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                        decoder.feed(data, key, sps, pps, i * frameUs, width, height)
-                        fed++
-                    }
-                    encoder.releaseOutputBuffer(index, false)
-                }
-
-                // 按目标帧率配速。喂太快会让解码器积压，量出来的就不是稳态延迟了。
-                val spentMs = (System.nanoTime() - startedNs) / 1_000_000
-                val restMs = frameUs / 1000 - spentMs
-                if (restMs > 0) Thread.sleep(restMs)
-            }
-        } finally {
-            runCatching { gpu.close() }      // 内部会 release inputSurface
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
-        }
-
-        // 等最后几帧走完解码流水线再收数。
-        Thread.sleep(500)
-        val rendered = shown.get()
-        val average = if (rendered > 0) latencySum.get() / rendered else 0
-        decoder.closeCodec()
-        return "自测完成：" + fed + " 帧送入 / " + rendered + " 帧上屏" +
-            "，平均解码延迟 " + average + " ms" +
-            "，峰值 " + decoder.takePeakLatencyMs() + " ms" +
-            "，积压 " + (fed - rendered) +
-            "（不含对端编码、网络、对端画 UI 的时间）"
-    }
-
-    private fun toBytes(buffer: java.nio.ByteBuffer): ByteArray {
-        val copy = buffer.duplicate()
-        val bytes = ByteArray(copy.remaining())
-        copy.get(bytes)
-        return bytes
+        DecodeSelfTest.run(
+            out = out,
+            sourceRunning = source != null,
+            alreadyRunning = selfTestRunning,
+            markRunning = { selfTestRunning = it },
+            record = ::record,
+            postMain = { block -> main.post(block) },
+            onResult = onResult,
+        )
     }
 
     /** CarLife 七通道是否已连通。UI 用它判断「宿主已经起来了，不用再跳设置页」。 */
     internal fun carLifeLinked(): Boolean = source?.link?.isLinked() ?: false
 
-    /** UI 展示用：上次成功直连的仪表地址。 */
-    internal fun savedDirectHost(): String? = settings.getString(KEY_DIRECT_HOST, null)
+    /** UI 展示用：上次成功直连的仪表地址（车库优先，旧键兜底）。 */
+    internal fun savedDirectHost(): String? =
+        vehicle?.host?.takeIf { it.isNotBlank() } ?: settings.getString(KEY_DIRECT_HOST, null)
 
     /**
      * 一键连：把「连仪表 + 起 CarLife + 推流」压成一次点击。
@@ -629,7 +714,7 @@ class ProjectionService : Service() {
      * 不能自动的：加入加密 Wi-Fi——Android 10 起第三方 App 无权静默入网，只能提示用户去连。
      */
     internal fun oneTapConnect(): String? {
-        val saved = settings.getString(KEY_DIRECT_HOST, null)
+        val saved = savedDirectHost()
         // 还没记录过地址（首次使用 / 升级到这版之前连的）不能直接拒绝，否则这个按钮
         // 在最需要它的第一次就是死的。退化成「扫当前 /24 找 10930」，仍然只要点一次。
         if (saved == null) return scanThenConnect()
@@ -726,7 +811,18 @@ class ProjectionService : Service() {
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "停止", stop).build())
             .build()
-        startForeground(1, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // 显式声明类型：Android 14+ 依赖它判断媒体播放豁免；低版本忽略未知位，
+            // 所以在 29–33 上只传 mediaPlayback。
+            val types = if (Build.VERSION.SDK_INT >= 34) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            }
+            ServiceCompat.startForeground(this, 1, notification, types)
+        } else {
+            startForeground(1, notification)
+        }
         foreground = true
         // 前台服务只保住进程，不保证 CPU 不休眠：锁屏后主线程心跳会整段停摆，
         // 对端等不到回应就主动断开。所以会话存续期间必须再持两把锁。
@@ -784,11 +880,13 @@ class ProjectionService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         output?.stop()
         output = null
         val session = source
         source = null
         session?.close()
+        releaseWifiLink()
         p2p.close()
         releaseLocks()
         receiver.shutdownNow()
@@ -804,6 +902,16 @@ class ProjectionService : Service() {
     ) : CarLifeLink.Callback, H264Decoder.Listener {
         /** 请求画布 = 当前车型的输出尺寸；CarLife 接受后 canvasWidth/Height 会再被 onVideoInit 覆盖。 */
         val link = CarLifeLink(this, canvasWidth, canvasHeight, fps)
+        /**
+         * 车机没有喇叭：media 通道（9240）在手机上播。开关/扬声器每次都读偏好，
+         * 设置页改动立即生效；首包格式声明由 [AudioFormatHint] 识别。
+         */
+        private val audio = AudioOut(
+            this@ProjectionService,
+            { DiagLog.log("AUDIO", it) },
+            { audioEnabled() },
+            { audioForceSpeaker() },
+        )
         /** 协议栈日志节流：逐帧日志不节流会瞬间刷爆 30 行日志区。 */
         private val logFilter = CarLifeLogFilter()
         /** 交给 CarLifeLink 的静态日志出口；留引用是为了关闭时只清掉自己这一个。 */
@@ -917,6 +1025,11 @@ class ProjectionService : Service() {
             }
         }
 
+        override fun onMediaData(data: ByteArray, timestampSec: Long) {
+            // 媒体读线程上直接喂播放器；失败由 AudioOut 自己兜底（置 failed 后不再接管）。
+            audio.feed(data)
+        }
+
         override fun onClosed(reason: String) = dispatch { finishSource(this, reason) }
         override fun onDecoderReady(width: Int, height: Int) = Unit
         override fun onDecoderError(message: String) = dispatch {
@@ -1021,6 +1134,7 @@ class ProjectionService : Service() {
             // 先 stop 让协议栈的收尾日志（「会话结束：原因」）落进日志区，再摘掉出口避免串台。
             link.stop()
             CarLifeLink.clearSink(linkSink)
+            audio.release()
             surfaceDecoder.closeCodec()
             instrumentDecoder?.release()
             instrumentDecoder = null

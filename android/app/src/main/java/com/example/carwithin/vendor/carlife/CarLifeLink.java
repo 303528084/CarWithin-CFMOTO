@@ -145,6 +145,12 @@ public final class CarLifeLink {
         /** 一帧 H.264（Annex-B，已解密）。 */
         void onVideoFrame(byte[] data, long timestampSec);
 
+        /**
+         * 一包音频（已解密；首包可能是 8 字节 protobuf 格式声明，由播放端识别）。
+         * 本回调在 media 读线程上执行，实现方不要做长耗时操作。
+         */
+        void onMediaData(byte[] data, long timestampSec);
+
         /** 会话结束（正常停止或出错）。 */
         void onClosed(String reason);
     }
@@ -201,6 +207,11 @@ public final class CarLifeLink {
     private final AtomicLong videoBytes = new AtomicLong();
     private final AtomicLong videoFrames = new AtomicLong();
 
+    // 媒体通道（9240）探针：阶段 A 用来确认 CarWith 到底发不发音频、发多少、是否加密。
+    // 只在 MEDIA 读线程里自增与打印，不做任何转发，也不改动协议字节。
+    private final AtomicLong mediaPackets = new AtomicLong();
+    private final AtomicLong mediaBytes = new AtomicLong();
+
     public CarLifeLink(Callback callback, int width, int height, int fps) {
         this.callback = callback;
         this.reqWidth = width;
@@ -218,6 +229,16 @@ public final class CarLifeLink {
 
     public long getVideoBytes() {
         return videoBytes.get();
+    }
+
+    /** media 通道累计包数（诊断报告用）。 */
+    public long getMediaPackets() {
+        return mediaPackets.get();
+    }
+
+    /** media 通道累计字节（诊断报告用）。 */
+    public long getMediaBytes() {
+        return mediaBytes.get();
     }
 
     public long getVideoFrames() {
@@ -547,7 +568,31 @@ public final class CarLifeLink {
                 callback.onVideoFrame(body, f.timestamp);
                 break;
             }
-            case MEDIA:
+            case MEDIA: {
+                // 音频：解密后交给上层；解不开就按明文容错（与 tryDecrypt 的语义一致）。
+                long n = mediaPackets.incrementAndGet();
+                long total = mediaBytes.addAndGet(f.body.length);
+                byte[] body = f.body;
+                boolean decrypted = false;
+                if (encryptionOn && body.length > 0) {
+                    try {
+                        body = aes(Cipher.DECRYPT_MODE, body);
+                        decrypted = true;
+                    } catch (Exception ignored) {
+                        // 个别消息（或未加密的发送端）本来就不加密，按明文继续。
+                    }
+                }
+                if (n <= 5 || n % 200 == 0) {
+                    d("MEDIA #" + n + " 长度=" + f.body.length + " 累计=" + total
+                            + " 时间戳=" + f.timestamp + " 加密=" + encryptionOn
+                            + " 解密=" + (decrypted ? "ok" : (encryptionOn ? "失败" : "未加密"))
+                            + (body.length > 0 ? " 头=" + hexHead(body, 16) : ""));
+                }
+                if (body.length > 0) {
+                    callback.onMediaData(body, f.timestamp);
+                }
+                break;
+            }
             case TTS:
             case VR:
             case DATA:
@@ -934,6 +979,19 @@ public final class CarLifeLink {
             out.write(body);
             out.flush();
         }
+    }
+
+    /** 探针日志用：只打印前 max 字节，避免整包刷屏。 */
+    private static String hexHead(byte[] data, int max) {
+        StringBuilder sb = new StringBuilder(Math.min(max, data.length) * 3);
+        int n = Math.min(max, data.length);
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                sb.append(' ');
+            }
+            sb.append(String.format("%02x", data[i] & 0xFF));
+        }
+        return sb.toString();
     }
 
     private static void readFully(InputStream in, byte[] buf, int off, int len) throws IOException {

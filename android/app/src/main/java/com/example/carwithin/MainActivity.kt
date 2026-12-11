@@ -18,6 +18,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,6 +57,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.carwithin.audio.AudioOut
+import com.example.carwithin.ui.Blue
+import com.example.carwithin.ui.Group
+import com.example.carwithin.ui.Indigo
+import com.example.carwithin.ui.Orange
+import com.example.carwithin.ui.Red
+import com.example.carwithin.ui.Rule
+import com.example.carwithin.ui.Setting
 import com.example.carwithin.ui.theme.CarWithinTheme
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -196,6 +205,7 @@ class MainActivity : ComponentActivity() {
         var automatic by remember {
             mutableStateOf(getSharedPreferences("android_updates", MODE_PRIVATE).getBoolean("enabled", true))
         }
+
         var checking by remember { mutableStateOf(false) }
         var result by remember { mutableStateOf<UpdateResult?>(null) }
         // 直连仪表：输入框默认填热点网关，自动查找复用同一个 /24 探测。
@@ -205,6 +215,17 @@ class MainActivity : ComponentActivity() {
         fun findDirectNow() = findDirect { scanning = it }
         val service = projection
         val state = service?.state?.collectAsState()?.value ?: ProjectionState()
+        var scanTick by remember { mutableStateOf(0) }
+        // 扫仪表二维码：解析成功后落车，并立刻按热点模式尝试连接。
+        val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != RESULT_OK) return@rememberLauncherForActivityResult
+            val qr = ScanActivity.read(result.data) ?: return@rememberLauncherForActivityResult
+            val svc = projection ?: return@rememberLauncherForActivityResult
+            val saved = svc.applyScannedVehicle(qr)
+            scanTick++
+            toast("已记录车辆：" + saved.displayName)
+            svc.connectHotspotVehicle(saved) { message -> if (message != null) toast(message) }
+        }
         val idle = service != null && !state.carLifeRunning && !state.outputRunning && !state.connecting
         fun check(manual: Boolean) {
             if (checking) return
@@ -362,55 +383,76 @@ class MainActivity : ComponentActivity() {
                             Page.HOME -> {
                                 if (service == null) Text("正在启动投屏服务…")
                                 else Home(service, state, { showOutput(Page.HOME) }, { page = Page.FULLSCREEN }, visiblePage == page)
-                            }
-                            Page.OUTPUT -> if (service != null) Output(
-                                service, state,
-                                askDirect = { directText = savedDirectHost() ?: gatewayIp(); directDialog = true },
-                                findDirect = { findDirectNow() },
-                                scanning = scanning,
-                            )
-                            Page.SETTINGS -> {
-                                Group("连接与画面") {
-                                    Setting(Icons.Outlined.Share, Blue, "当前输出", state.model.title) { showOutput(Page.SETTINGS) }
-                                    Rule()
-                                    var expanded by remember { mutableStateOf(false) }
-                                    Box {
-                                        Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed), Indigo, "画面帧率", "${state.fps} FPS",
-                                            enabled = idle) { expanded = true }
-                                        DropdownMenu(expanded, { expanded = false }) {
-                                            listOf(20, 25, 30).forEach { fps ->
-                                                DropdownMenuItem(text = { Text("$fps FPS") }, onClick = {
-                                                    service?.selectFps(fps)
-                                                    expanded = false
-                                                })
-                                            }
+                        }
+                        Page.OUTPUT -> if (service != null) Output(
+                            service, state,
+                            askDirect = { directText = savedDirectHost() ?: gatewayIp(); directDialog = true },
+                            findDirect = { findDirectNow() },
+                            scanning = scanning,
+                        )
+                        Page.SETTINGS -> {
+                            Group("连接与画面") {
+                                Setting(Icons.Outlined.Share, Blue, "当前输出", state.model.title) { showOutput(Page.SETTINGS) }
+                                Rule()
+                                var expanded by remember { mutableStateOf(false) }
+                                Box {
+                                    Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed), Indigo, "画面帧率", "${state.fps} FPS",
+                                        enabled = idle) { expanded = true }
+                                    DropdownMenu(expanded, { expanded = false }) {
+                                        listOf(20, 25, 30).forEach { fps ->
+                                            DropdownMenuItem(text = { Text("$fps FPS") }, onClick = {
+                                                service?.selectFps(fps)
+                                                expanded = false
+                                            })
                                         }
                                     }
-                                    Text("用于本机 CarLife 与九号 5 寸。其他仪表使用各自的投屏预设。",
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Group("更新") {
-                                    Setting(Icons.Outlined.Refresh, Blue, "自动检查更新", trailing = {
-                                        Switch(automatic, onCheckedChange = {
-                                            automatic = it
-                                            getSharedPreferences("android_updates", MODE_PRIVATE).edit()
-                                                .putBoolean("enabled", it).apply()
+                                Text("用于本机 CarLife 与九号 5 寸。其他仪表使用各自的投屏预设。",
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Group("音频") {
+                                val audioPrefs = getSharedPreferences("projection", MODE_PRIVATE)
+                                var audioOn by remember {
+                                    mutableStateOf(audioPrefs.getBoolean("audio_enabled", Build.VERSION.SDK_INT >= 29))
+                                }
+                                var speaker by remember { mutableStateOf(audioPrefs.getBoolean("audio_speaker", false)) }
+                                Setting(Icons.Outlined.PlayArrow, Indigo, "音频回手机（实验）",
+                                    if (Build.VERSION.SDK_INT >= 29) "CarLife 媒体声音" else "需 Android 10+",
+                                    trailing = {
+                                        Switch(audioOn, enabled = Build.VERSION.SDK_INT >= 29, onCheckedChange = {
+                                            audioOn = it
+                                            if (service != null) service.setAudioEnabled(it)
+                                            else audioPrefs.edit().putBoolean("audio_enabled", it).apply()
                                         })
                                     })
+                                Rule()
+                                Setting(ImageVector.vectorResource(R.drawable.ic_output_screen), Blue, "强制扬声器",
+                                    "忽略蓝牙，走手机外放", enabled = audioOn,
+                                    trailing = {
+                                        Switch(speaker, enabled = audioOn, onCheckedChange = {
+                                            speaker = it
+                                            if (service != null) service.setAudioSpeaker(it)
+                                            else audioPrefs.edit().putBoolean("audio_speaker", it).apply()
+                                        })
+                                    })
+                                Rule()
+                                Setting(Icons.Outlined.PlayArrow, Orange, "试听 2 秒",
+                                    "用投屏同一条输出通路", enabled = audioOn) {
+                                    Thread { AudioOut.playTone(this@MainActivity, speaker) }.start()
                                 }
-                                Group("支持") {
-                                    Setting(Icons.Outlined.FavoriteBorder, Red, "关注作者", "抖音", external = true) { open("https://v.douyin.com/x64M2NbYj0A/") }
-                                    Rule()
-                                    Setting(ImageVector.vectorResource(R.drawable.ic_support_coffee), Orange, "请我喝杯咖啡", "支付宝", external = true) {
-                                        open("https://qr.alipay.com/fkx16608y1puemmltuocze0")
-                                    }
-                                    Rule()
-                                    Setting(Icons.Outlined.Build, Indigo, "诊断与实验") { page = Page.DIAGNOSTICS }
-                                    Rule()
-                                    Setting(Icons.Outlined.Info, Blue, "关于", BuildConfig.VERSION_NAME) { page = Page.ABOUT }
-                                }
+                                Text("车机没有喇叭：CarLife 的媒体声音回到手机播放，已连蓝牙时走蓝牙。",
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+
+                            Group("支持") {
+                                Setting(Icons.Outlined.Build, Indigo, "诊断与实验") { page = Page.DIAGNOSTICS }
+                                Rule()
+                                Setting(Icons.Outlined.Info, Blue, "关于", BuildConfig.VERSION_NAME) { page = Page.ABOUT }
+                            }
                             }
                             Page.ABOUT -> {
                                 Group {
@@ -438,19 +480,36 @@ class MainActivity : ComponentActivity() {
                                     Setting(Icons.Outlined.Share, Indigo, "GitHub 项目", external = true) { open(AndroidUpdates.REPO) }
                                     Rule()
                                     Setting(Icons.Outlined.Info, Indigo, "第三方许可") {
-                                        val text = listOf("CarNine-NOTICE.txt", "KCP-LICENSE.txt").joinToString("\n\n") { file ->
+                                        val text = listOf(
+                                            "CarNine-NOTICE.txt",
+                                            "KCP-LICENSE.txt",
+                                            "MoreLife-LICENSE.txt",
+                                        ).joinToString("\n\n") { file ->
                                             assets.open("licenses/$file").bufferedReader().use { it.readText() }
                                         }
-                                        result = UpdateResult("第三方许可", text, url = "https://github.com/xiaolu5hao/CarNine-Ninebot/blob/main/LICENSE")
+                                        result = UpdateResult("第三方许可", text)
                                     }
                                 }
                                 Group("更新") {
-                                    Setting(Icons.Outlined.Refresh, Blue, "检查更新", if (checking) "正在检查" else null,
-                                        enabled = !checking) { check(true) }
+                                    // 合并「自动检查更新」与「检查更新」：点整行立即检查，右侧开关只管自动检查。
+                                    Setting(Icons.Outlined.Refresh, Blue, "检查更新",
+                                        when {
+                                            checking -> "正在检查"
+                                            automatic -> "自动：开"
+                                            else -> "自动：关"
+                                        },
+                                        trailing = {
+                                            Switch(automatic, onCheckedChange = {
+                                                automatic = it
+                                                getSharedPreferences("android_updates", MODE_PRIVATE).edit()
+                                                    .putBoolean("enabled", it).apply()
+                                            })
+                                        },
+                                        onClick = { if (!checking) check(true) })
                                     Rule()
                                     Setting(Icons.Outlined.DateRange, Indigo, "版本记录") { page = Page.HISTORY }
                                 }
-                                Text("Copyright © 2026 xmz28", Modifier.padding(horizontal = 8.dp),
+                                Text("Copyright © 2026 303528084", Modifier.padding(horizontal = 8.dp),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Page.HISTORY -> History { release ->
@@ -484,6 +543,23 @@ class MainActivity : ComponentActivity() {
                                         } else {
                                             // 第一下先把画面挂出来，surfaceCreated 里会自动开跑。
                                             selfTestArmed = true
+                                        }
+                                    }
+                                    Rule()
+                                    Setting(Icons.Outlined.Info, Indigo, "生成诊断报告（实验）",
+                                        if (state.carLifeRunning || state.outputRunning || state.connecting) "运行中 · 跳过端口探测" else "权限 / 网络 / 端口自检") {
+                                        val svc = service
+                                        if (svc == null) {
+                                            toast("服务还没就绪，稍后再试")
+                                        } else {
+                                            Thread {
+                                                val text = DiagReport.build(
+                                                    this@MainActivity,
+                                                    svc.state.value,
+                                                    svc.currentVehicle(),
+                                                )
+                                                runOnUiThread { result = UpdateResult("诊断报告", text) }
+                                            }.start()
                                         }
                                     }
                                     Rule()
@@ -534,11 +610,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Page.FULLSCREEN -> Unit
+                            else -> Unit
+                            }
                         }
                     }
                 }
             }
-        }
         if (directDialog) {
             AlertDialog(
                 onDismissRequest = { directDialog = false },
@@ -585,17 +662,40 @@ class MainActivity : ComponentActivity() {
                     val update = detail.update
                     when {
                         update != null && update.build > BuildConfig.VERSION_CODE && update.minSdk <= Build.VERSION.SDK_INT ->
-                            TextButton(onClick = { result = null; open(update.download) }) { Text("下载 APK") }
+                            TextButton(onClick = {
+                                result = null
+                                if (update.sha256 == null) {
+                                    // 清单没有校验值：不装来路不明的包，退化成打开发布页。
+                                    open(update.download)
+                                } else {
+                                    ApkDownload.start(applicationContext, update)
+                                }
+                            }) { Text(if (update.sha256 == null) "打开下载链接" else "下载并安装（实验）") }
                         update != null -> TextButton(onClick = { result = null; open(update.release.url) }) { Text("发布详情") }
                         detail.url != null -> TextButton(onClick = { result = null; open(detail.url) }) { Text("打开链接") }
                         else -> TextButton(onClick = { result = null }) { Text("完成") }
                     }
                 },
-                dismissButton = if (detail.update != null || detail.url != null) {
-                    { TextButton(onClick = { result = null }) { Text("关闭") } }
-                } else null,
+                dismissButton = when {
+                    detail.update == null && detail.url == null && detail.message.isNotBlank() -> {
+                        { TextButton(onClick = { copyText(detail.title, detail.message); result = null }) { Text("复制") } }
+                    }
+                    detail.update != null || detail.url != null -> {
+                        { TextButton(onClick = { result = null }) { Text("关闭") } }
+                    }
+                    else -> null
+                },
             )
         }
+    }
+
+    /** 诊断报告等长文本一键复制：现场没有电脑，复制比截图更好转述。 */
+    private fun copyText(label: String, text: String) {
+        val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+        val copied = runCatching {
+            clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+        }.isSuccess
+        toast(if (copied) "已复制到剪贴板" else "复制失败")
     }
 
     private data class UpdateResult(
@@ -633,6 +733,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 仪表做热点时，手机的默认网关就是仪表自己。
+     *
+     * 取不到（例如 13+ 未授权附近设备、或压根没连 Wi-Fi）就返回空串，让输入框空着由用户手填；
+     * `dhcpInfo` 里的地址是小端 int，转换交给 [DirectProbe.dhcpText] 以便单测。
+     */
+    /**
+     * 上次成功直连的仪表地址。
+     *
+     * 存在的意义：`route` 只活在 [ProjectionService] 的内存里，冷启动后一定是空的，
+     * 而「投送 CarLife」按钮在 `connected=false` 时是禁用的——没有这个记住的地址，
+     * 用户每次重开都要重新填 IP、连一次、再点投送。填框默认值也用它，省掉手输。
+     */
+    private fun savedDirectHost(): String? =
+        getSharedPreferences(ProjectionService.PREFS_NAME, MODE_PRIVATE).getString(ProjectionService.KEY_DIRECT_HOST, null)
     @Composable
     private fun Home(
         service: ProjectionService, state: ProjectionState, showOutput: () -> Unit, fullScreen: () -> Unit, showLiveSurface: Boolean,
@@ -823,22 +938,6 @@ class MainActivity : ComponentActivity() {
         Text("让仪表进入投屏模式，再扫描并选择对应设备。", Modifier.padding(horizontal = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
-
-    /**
-     * 仪表做热点时，手机的默认网关就是仪表自己。
-     *
-     * 取不到（例如 13+ 未授权附近设备、或压根没连 Wi-Fi）就返回空串，让输入框空着由用户手填；
-     * `dhcpInfo` 里的地址是小端 int，转换交给 [DirectProbe.dhcpText] 以便单测。
-     */
-    /**
-     * 上次成功直连的仪表地址。
-     *
-     * 存在的意义：`route` 只活在 [ProjectionService] 的内存里，冷启动后一定是空的，
-     * 而「投送 CarLife」按钮在 `connected=false` 时是禁用的——没有这个记住的地址，
-     * 用户每次重开都要重新填 IP、连一次、再点投送。填框默认值也用它，省掉手输。
-     */
-    private fun savedDirectHost(): String? =
-        getSharedPreferences(ProjectionService.PREFS_NAME, MODE_PRIVATE).getString(ProjectionService.KEY_DIRECT_HOST, null)
 
     /** 打开系统 Wi-Fi 面板（不是 CarWith 设置页）。Android 10+ 用浮层 Panel，低版本退回 Wi-Fi 设置页。 */
     private fun openWifiPanel() {
@@ -1102,57 +1201,6 @@ class MainActivity : ComponentActivity() {
     private fun carLifeHostLabel(): String = CarLifeHosts.candidates
         .firstOrNull { runCatching { packageManager.getPackageInfo(it.pkg, 0) }.isSuccess }
         ?.label ?: "未找到车联组件"
-}
-
-
-private val Blue = UiColor(0xFF1575D4)
-private val Indigo = UiColor(0xFF5759D4)
-private val Orange = UiColor(0xFFAC5314)
-private val Red = UiColor(0xFFBE3854)
-
-@Composable
-private fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (title != null) Text(title, Modifier.padding(horizontal = 12.dp),
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.fillMaxWidth(), content = content)
-        }
-    }
-}
-
-@Composable
-private fun Rule() = HorizontalDivider(Modifier.padding(start = 66.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f))
-
-@Composable
-private fun Setting(
-    icon: ImageVector, accent: UiColor, label: String, detail: String? = null,
-    enabled: Boolean = true, external: Boolean = false, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null,
-) {
-    val action = if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, onClick = onClick)
-    Row(
-        Modifier.fillMaxWidth().then(action).heightIn(min = 62.dp)
-            .padding(horizontal = 16.dp, vertical = 11.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val tileColor = if (enabled) accent else accent.copy(alpha = .48f)
-        Box(Modifier.size(36.dp).background(tileColor, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = UiColor.White, modifier = Modifier.size(22.dp))
-        }
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (trailing != null) trailing()
-        else if (onClick != null && enabled) Icon(
-            if (external) ImageVector.vectorResource(R.drawable.ic_external_link)
-            else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            contentDescription = null,
-            tint = if (external) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
-    }
 }
 
 private class PreviewView(

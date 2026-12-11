@@ -10,12 +10,17 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 internal object AndroidUpdates {
+    /** 上游 `xmz28/CarWithin` 只发 iOS 清单；发布仓库的切换属于发布侧改动，不在这里做。 */
     const val REPO = "https://github.com/xmz28/CarWithin"
     private const val API = "https://api.github.com/repos/xmz28/CarWithin/releases"
-    private const val MANIFEST = "update.json"
     private const val DAY = 24 * 60 * 60 * 1000L
     private const val RETRY = 15 * 60 * 1000L
-    private val safeTag = Regex("v[0-9]+(?:\\.[0-9]+){1,2}")
+
+    /** 清单名：优先新名，兼容上游/旧包的两种命名。 */
+    private val MANIFESTS = listOf("update.json", "android-update.json")
+
+    /** 本分支标签形如 `android-v1.1.1`；同时兼容纯数字标签 `v1.1.1`。 */
+    private val safeTag = Regex("(?:android-)?v[0-9]+(?:\\.[0-9]+){1,2}")
     private val safeApk = Regex("[a-zA-Z0-9._-]+\\.apk")
     private val digest = Regex("[a-fA-F0-9]{64}")
 
@@ -30,9 +35,11 @@ internal object AndroidUpdates {
         val minSdk: Int,
         val notes: String,
         val download: String,
+        /** 安装包 sha256；清单没给时为 null，此时只能打开发布页手装。 */
+        val sha256: String?,
     )
 
-    private data class Candidate(val release: Release, val assets: JSONArray, val published: String)
+    private data class Candidate(val release: Release, val assets: JSONArray)
 
     fun isDue(context: Context): Boolean {
         val next = context.getSharedPreferences("android_updates", Context.MODE_PRIVATE).getLong("next_check", 0)
@@ -46,40 +53,54 @@ internal object AndroidUpdates {
             .apply()
     }
 
+    /** 历史：列所有 Android 标签（含没有清单的旧发布），不因缺清单而从历史里消失。 */
     suspend fun history(): List<Release> = withContext(Dispatchers.IO) {
-        candidates().map { it.release }
+        releases().map { it.first }
     }
 
+    /**
+     * 检查更新：遍历发布列表，取**第一个能解析出清单**的 Android 发布。
+     * 不能用 `/releases/latest`：同一仓库还有 iOS 发布，`latest` 按发布时间取，
+     * 最新一条是 iOS 时就会误判「没有 Android 版本」。
+     */
     suspend fun inspect(): Update? = withContext(Dispatchers.IO) {
-        val latest = JSONObject(read("$API/latest", 1024 * 1024))
-        candidate(latest)?.let(::metadata)
+        for ((release, assets) in releases()) {
+            val candidate = candidate(release, assets) ?: continue
+            runCatching { metadata(candidate) }.getOrNull()?.let { return@withContext it }
+        }
+        null
     }
 
-    private fun candidates(): List<Candidate> {
-        val result = mutableListOf<Candidate>()
+    /** 所有 Android 标签的发布（按发布时间倒序），history 与 inspect 共用。 */
+    private fun releases(): List<Pair<Release, JSONArray>> {
+        val result = mutableListOf<Pair<Release, JSONArray>>()
         for (page in 1..5) {
             val values = JSONArray(read("$API?per_page=30&page=$page", 4 * 1024 * 1024))
             for (index in 0 until values.length()) {
-                candidate(values.getJSONObject(index))?.let(result::add)
+                val entry = values.getJSONObject(index)
+                val tag = entry.optString("tag_name")
+                if (entry.optBoolean("draft") || entry.optBoolean("prerelease")) continue
+                if (!safeTag.matches(tag)) continue
+                val assets = entry.optJSONArray("assets") ?: continue
+                result.add(Release(tag, entry.optString("name", tag), entry.optString("body")) to assets)
             }
             if (values.length() < 30) break
         }
-        return result.sortedByDescending { it.published }
+        // GitHub 的 releases 列表默认按发布时间倒序，直接沿用，避免按字符串排序把
+        // v1.10 排到 v1.9 前面。
+        return result
     }
 
-    private fun candidate(entry: JSONObject): Candidate? {
-        val tag = entry.getString("tag_name")
-        if (entry.optBoolean("draft") || entry.optBoolean("prerelease") || !safeTag.matches(tag)) return null
-        val assets = entry.optJSONArray("assets") ?: return null
-        val manifest = assets.asset(MANIFEST) ?: return null
-        return Candidate(Release(tag, entry.optString("name", tag), entry.optString("body")),
-            assets, maxOf(entry.optString("published_at"), manifest.optString("created_at")))
+    private fun candidate(release: Release, assets: JSONArray): Candidate? {
+        MANIFESTS.firstNotNullOfOrNull { assets.asset(it) } ?: return null
+        return Candidate(release, assets)
     }
 
     private fun metadata(candidate: Candidate): Update {
         val tag = candidate.release.tag
-        val manifest = checkNotNull(candidate.assets.asset(MANIFEST))
-        val manifestUrl = "$REPO/releases/download/$tag/$MANIFEST"
+        val manifestName = MANIFESTS.first { candidate.assets.asset(it) != null }
+        val manifest = checkNotNull(candidate.assets.asset(manifestName))
+        val manifestUrl = "$REPO/releases/download/$tag/$manifestName"
         check(manifest.getString("browser_download_url") == manifestUrl && manifest.getLong("size") in 1..131_072) {
             "Android 更新清单地址或大小无效"
         }
@@ -88,18 +109,21 @@ internal object AndroidUpdates {
         val build = json.getInt("versionCode")
         val minSdk = json.optInt("minSdk", 26)
         val apk = json.getString("apkName")
-        val sha256 = json.getString("sha256")
-        check(tag == "v$version" &&
-            build > 0 && minSdk >= 26 && safeApk.matches(apk) && digest.matches(sha256)
+        // sha256 可选：有则本地强校验后走应用内安装；没有就退化成「打开发布页」，不判为无更新。
+        val sha256 = json.optString("sha256").takeIf { digest.matches(it) }
+        check(tag.endsWith("v$version") &&
+            build > 0 && minSdk >= 26 && safeApk.matches(apk)
         ) { "Android 更新清单内容无效" }
         val download = "$REPO/releases/download/$tag/$apk"
         val asset = checkNotNull(candidate.assets.asset(apk)) { "发布中缺少 APK 附件" }
         val assetDigest = asset.optString("digest")
         val size = asset.getLong("size")
-        check(asset.getString("browser_download_url") == download && size > 0 && (!json.has("size") || json.getLong("size") == size) &&
-            (assetDigest.isBlank() || assetDigest == "null" || assetDigest.equals("sha256:$sha256", true))
+        check(asset.getString("browser_download_url") == download && size > 0 &&
+            (!json.has("size") || json.getLong("size") == size) &&
+            (sha256 == null || assetDigest.isBlank() || assetDigest == "null" ||
+                assetDigest.equals("sha256:$sha256", true))
         ) { "APK 附件与更新清单不一致" }
-        return Update(candidate.release, version, build, minSdk, json.optString("notes"), download)
+        return Update(candidate.release, version, build, minSdk, json.optString("notes"), download, sha256)
     }
 
     private fun JSONArray.asset(name: String): JSONObject? =

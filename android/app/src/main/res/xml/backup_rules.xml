@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+  旧版自动备份规则（API 31 以下）：projection / vehicles 含热点密码，diag/ 含现场信息，排除。
+  See https://developer.android.com/guide/topics/data/autobackup
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="projection.xml" />
+    <exclude domain="sharedpref" path="vehicles.xml" />
+    <exclude domain="file" path="diag/" />
 </full-backup-content>
